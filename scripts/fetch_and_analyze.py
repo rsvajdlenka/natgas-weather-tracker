@@ -549,8 +549,9 @@ def fetch_previous_runs_backfill(
                 break
 
             daily_dd = []
-            for _, hr_indices in day_groups:
-                w_hdd = w_cdd = w_tdd = valid_w = 0.0
+            daily_map: dict[str, dict[str, float]] = {}
+            for day_date, hr_indices in day_groups:
+                w_temp = w_hdd = w_cdd = w_tdd = valid_w = 0.0
                 for c_idx, node in enumerate(nodes):
                     series = payload[c_idx]["hourly"].get(col, [])
                     day_vals = [series[i] for i in hr_indices if i < len(series) and series[i] is not None]
@@ -559,15 +560,20 @@ def fetch_previous_runs_backfill(
                     dd = calc_degree_days(max(day_vals), min(day_vals))
                     if dd is None:
                         continue
-                    _, hdd, cdd, tdd = dd
+                    t_avg, hdd, cdd, tdd = dd
                     w = node["weight"]
+                    w_temp += w * t_avg
                     w_hdd += w * hdd
                     w_cdd += w * cdd
                     w_tdd += w * tdd
                     valid_w += w
                 if valid_w > 0:
                     sc = 1.0 / valid_w
+                    h_val = round(w_hdd * sc, 2)
+                    c_val = round(w_cdd * sc, 2)
+                    t_val = round(w_temp * sc, 1)
                     daily_dd.append((w_hdd * sc, w_cdd * sc, w_tdd * sc))
+                    daily_map[day_date] = {"h": h_val, "c": c_val, "t": t_val}
 
             if len(daily_dd) < 14:
                 valid_entry = False
@@ -598,6 +604,7 @@ def fetch_previous_runs_backfill(
                 "days_8_15_tdd": d815[2],
                 "total_15d_tdd": d15[2],
                 "total_16d_tdd": d16[2],
+                "daily": daily_map,
             }
 
         if valid_entry:
@@ -992,6 +999,123 @@ def load_json_if_exists(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def build_daily_map(daily_rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    """Build compact YYYY-MM-DD -> {h, c, t} map for historical archival and same-day diffing."""
+    return {
+        row["date"]: {
+            "h": round(row["hdd"], 2),
+            "c": round(row["cdd"], 2),
+            "t": round(row["avg_temp_f"], 1),
+        }
+        for row in daily_rows
+    }
+
+
+def compute_same_day_diff(
+    cur_daily: dict[str, dict[str, float]] | None,
+    ref_daily: dict[str, dict[str, float]] | None,
+) -> dict[str, Any] | None:
+    """Compare two forecasts ONLY across their overlapping calendar dates (zero calendar-roll distortion)."""
+    if not cur_daily or not ref_daily:
+        return None
+    common_dates = sorted(set(cur_daily.keys()) & set(ref_daily.keys()))
+    if not common_dates:
+        return None
+
+    hdd_diff = 0.0
+    cdd_diff = 0.0
+    tdd_diff = 0.0
+    temp_diff_sum = 0.0
+    by_date: list[dict[str, Any]] = []
+
+    for dt in common_dates:
+        cur = cur_daily[dt]
+        ref = ref_daily[dt]
+        dh = round(cur["h"] - ref["h"], 2)
+        dc = round(cur["c"] - ref["c"], 2)
+        dtdd = round((cur["h"] + cur["c"]) - (ref["h"] + ref["c"]), 2)
+        dtemp = round(cur["t"] - ref["t"], 1)
+        hdd_diff += dh
+        cdd_diff += dc
+        tdd_diff += dtdd
+        temp_diff_sum += dtemp
+        by_date.append(
+            {
+                "date": dt,
+                "cur_hdd": cur["h"],
+                "ref_hdd": ref["h"],
+                "hdd_diff": dh,
+                "cur_cdd": cur["c"],
+                "ref_cdd": ref["c"],
+                "cdd_diff": dc,
+                "tdd_diff": dtdd,
+                "cur_temp_f": cur["t"],
+                "ref_temp_f": ref["t"],
+                "temp_diff_f": dtemp,
+            }
+        )
+
+    return {
+        "common_days": len(common_dates),
+        "start_date": common_dates[0],
+        "end_date": common_dates[-1],
+        "hdd_diff": round(hdd_diff, 2),
+        "cdd_diff": round(cdd_diff, 2),
+        "tdd_diff": round(tdd_diff, 2),
+        "avg_temp_diff_f": round(temp_diff_sum / len(common_dates), 2),
+        "by_date": by_date,
+    }
+
+
+def compute_same_day_shifts_for_model(
+    cur_daily: dict[str, dict[str, float]],
+    history_runs: list[dict[str, Any]],
+    model_key: str,
+    now_utc: datetime,
+    current_run_id: str,
+) -> dict[str, Any]:
+    """Compute same-day overlapping shifts vs previous run, 24h, 72h, and 5d ago."""
+    earlier = [
+        r for r in history_runs
+        if r.get("run_id") != current_run_id
+        and isinstance(r.get(model_key), dict)
+        and isinstance(r[model_key].get("daily"), dict)
+    ]
+
+    def pick_closest(target_hours: float, min_hours: float) -> dict[str, Any] | None:
+        target_dt = now_utc - timedelta(hours=target_hours)
+        cands = [
+            r for r in earlier
+            if (now_utc - datetime.fromisoformat(r["timestamp_utc"])).total_seconds() >= min_hours * 3600
+        ]
+        if not cands:
+            return None
+        return min(cands, key=lambda r: abs((datetime.fromisoformat(r["timestamp_utc"]) - target_dt).total_seconds()))
+
+    def wrap(ref_run: dict[str, Any] | None) -> dict[str, Any]:
+        if ref_run is None:
+            return {"available": False}
+        diff = compute_same_day_diff(cur_daily, ref_run[model_key].get("daily"))
+        if diff is None:
+            return {"available": False}
+        ref_dt = datetime.fromisoformat(ref_run["timestamp_utc"])
+        return {
+            "available": True,
+            "ref_run_id": ref_run.get("run_id"),
+            "ref_timestamp_utc": ref_run["timestamp_utc"],
+            "ref_run_cycle": ref_run.get("run_cycle"),
+            "hours_ago": round((now_utc - ref_dt).total_seconds() / 3600.0, 1),
+            **diff,
+        }
+
+    return {
+        "vs_prev_run": wrap(earlier[-1] if earlier else None),
+        "vs_24h": wrap(pick_closest(24, 12)),
+        "vs_72h": wrap(pick_closest(72, 48)),
+        "vs_5d": wrap(pick_closest(120, 84)),
+    }
+
+
 def summarize_model_for_history(model_data: dict[str, Any], delta_prev: dict[str, Any], signal: dict[str, str]) -> dict[str, Any]:
     w = model_data["windows"]
     w16 = w.get("total_16d")
@@ -1011,13 +1135,15 @@ def summarize_model_for_history(model_data: dict[str, Any], delta_prev: dict[str
         "delta_prev_cdd": delta_prev.get("total_15d_cdd"),
         "delta_prev_tdd": delta_prev.get("total_15d_tdd"),
         "signal": signal["bias"],
+        "daily": build_daily_map(model_data["daily"]),
     }
 
 
 def enrich_history_deltas(runs: list[dict[str, Any]], season_mode: str) -> list[dict[str, Any]]:
-    """Ensure every run in history has consistent run-to-run deltas computed from the preceding run."""
+    """Ensure every run in history has consistent rolling AND same-day deltas computed from the preceding run."""
     runs.sort(key=lambda r: r["timestamp_utc"])
     metric_key = "total_15d_hdd" if season_mode == "heating" else ("total_15d_cdd" if season_mode == "cooling" else "total_15d_tdd")
+    sd_metric_key = "hdd_diff" if season_mode == "heating" else ("cdd_diff" if season_mode == "cooling" else "tdd_diff")
 
     for i, run in enumerate(runs):
         prev = runs[i - 1] if i > 0 else None
@@ -1030,12 +1156,28 @@ def enrich_history_deltas(runs: list[dict[str, Any]], season_mode: str) -> list[
                 cur_m["delta_prev_hdd"] = None
                 cur_m["delta_prev_cdd"] = None
                 cur_m["delta_prev_tdd"] = None
+                cur_m["same_day_delta_hdd"] = None
+                cur_m["same_day_delta_cdd"] = None
+                cur_m["same_day_delta_tdd"] = None
+                cur_m["same_day_common_days"] = None
                 cur_m["signal"] = "Neutral"
             else:
                 cur_m["delta_prev_hdd"] = round(cur_m["total_15d_hdd"] - prev_m["total_15d_hdd"], 2)
                 cur_m["delta_prev_cdd"] = round(cur_m["total_15d_cdd"] - prev_m["total_15d_cdd"], 2)
                 cur_m["delta_prev_tdd"] = round(cur_m["total_15d_tdd"] - prev_m["total_15d_tdd"], 2)
-                primary_delta = cur_m[metric_key] - prev_m[metric_key]
+                sd = compute_same_day_diff(cur_m.get("daily"), prev_m.get("daily"))
+                if sd is not None:
+                    cur_m["same_day_delta_hdd"] = sd["hdd_diff"]
+                    cur_m["same_day_delta_cdd"] = sd["cdd_diff"]
+                    cur_m["same_day_delta_tdd"] = sd["tdd_diff"]
+                    cur_m["same_day_common_days"] = sd["common_days"]
+                    primary_delta = sd[sd_metric_key]
+                else:
+                    cur_m["same_day_delta_hdd"] = None
+                    cur_m["same_day_delta_cdd"] = None
+                    cur_m["same_day_delta_tdd"] = None
+                    cur_m["same_day_common_days"] = None
+                    primary_delta = cur_m[metric_key] - prev_m[metric_key]
                 cur_m["signal"] = classify_signal(primary_delta, season_mode)["bias"]
     return runs
 
@@ -1073,19 +1215,30 @@ def main() -> None:
     except Exception as exc:
         logger.warning("Optional ECMWF AIFS fetch failed (non-fatal): %s", exc)
 
-    # 3. Bootstrap history from previous-runs-api if history has < 4 entries
-    if len(history_runs) < 4:
+    # 3. Bootstrap history from previous-runs-api if history has < 4 entries OR lacks per-date daily maps
+    runs_with_daily = sum(
+        1 for r in history_runs
+        if isinstance(r.get("gfs"), dict) and isinstance(r["gfs"].get("daily"), dict)
+    )
+    if len(history_runs) < 4 or runs_with_daily < 3:
         backfilled = fetch_previous_runs_backfill(
             session, nodes, ng_data.get("history_14d", []), now_utc, days_back=5
         )
-        existing_ids = {r.get("run_id") for r in history_runs}
+        by_id = {r.get("run_id"): idx for idx, r in enumerate(history_runs)}
         for bf in backfilled:
-            if bf["run_id"] not in existing_ids and bf["run_id"] != run_id:
+            rid = bf["run_id"]
+            if rid == run_id:
+                continue
+            if rid in by_id:
+                # Upgrade older backfilled entry that lacked per-date daily maps
+                if not isinstance(history_runs[by_id[rid]].get("gfs", {}).get("daily"), dict):
+                    history_runs[by_id[rid]] = bf
+            else:
                 history_runs.append(bf)
-                existing_ids.add(bf["run_id"])
+                by_id[rid] = len(history_runs) - 1
         history_runs.sort(key=lambda r: r["timestamp_utc"])
 
-    # 4. Determine season mode & compute run-to-run deltas
+    # 4. Determine season mode & compute rolling + same-day run-to-run deltas
     avg_15d_hdd = (gfs["windows"]["total_15d"]["hdd"] + ecmwf["windows"]["total_15d"]["hdd"]) / 2.0
     avg_15d_cdd = (gfs["windows"]["total_15d"]["cdd"] + ecmwf["windows"]["total_15d"]["cdd"]) / 2.0
     season_mode, primary_metric = determine_season_mode(now_utc, avg_15d_hdd, avg_15d_cdd)
@@ -1093,13 +1246,30 @@ def main() -> None:
     gfs_delta_prev, gfs_delta_24h = compute_deltas_for_model(gfs["windows"], history_runs, "gfs", now_utc, run_id)
     ecmwf_delta_prev, ecmwf_delta_24h = compute_deltas_for_model(ecmwf["windows"], history_runs, "ecmwf", now_utc, run_id)
 
+    gfs_same_day = compute_same_day_shifts_for_model(build_daily_map(gfs["daily"]), history_runs, "gfs", now_utc, run_id)
+    ecmwf_same_day = compute_same_day_shifts_for_model(build_daily_map(ecmwf["daily"]), history_runs, "ecmwf", now_utc, run_id)
+
     delta_field = f"total_15d_{primary_metric}"
-    gfs_signal = classify_signal(gfs_delta_prev.get(delta_field), season_mode)
-    ecmwf_signal = classify_signal(ecmwf_delta_prev.get(delta_field), season_mode)
+    sd_field = f"{primary_metric}_diff"
+    gfs_primary_delta = (
+        gfs_same_day["vs_prev_run"].get(sd_field)
+        if gfs_same_day["vs_prev_run"].get("available")
+        else gfs_delta_prev.get(delta_field)
+    )
+    ecmwf_primary_delta = (
+        ecmwf_same_day["vs_prev_run"].get(sd_field)
+        if ecmwf_same_day["vs_prev_run"].get("available")
+        else ecmwf_delta_prev.get(delta_field)
+    )
+
+    gfs_signal = classify_signal(gfs_primary_delta, season_mode)
+    ecmwf_signal = classify_signal(ecmwf_primary_delta, season_mode)
 
     gfs["deltas"] = {"vs_prev_run": gfs_delta_prev, "vs_24h": gfs_delta_24h}
+    gfs["same_day_shifts"] = gfs_same_day
     gfs["signal"] = gfs_signal
     ecmwf["deltas"] = {"vs_prev_run": ecmwf_delta_prev, "vs_24h": ecmwf_delta_24h}
+    ecmwf["same_day_shifts"] = ecmwf_same_day
     ecmwf["signal"] = ecmwf_signal
 
     if ecmwf_aifs is not None:
@@ -1107,6 +1277,9 @@ def main() -> None:
             ecmwf_aifs["windows"], history_runs, "ecmwf_aifs", now_utc, run_id
         )
         ecmwf_aifs["deltas"] = {"vs_prev_run": aifs_delta_prev, "vs_24h": aifs_delta_24h}
+        ecmwf_aifs["same_day_shifts"] = compute_same_day_shifts_for_model(
+            build_daily_map(ecmwf_aifs["daily"]), history_runs, "ecmwf_aifs", now_utc, run_id
+        )
         ecmwf_aifs["signal"] = classify_signal(aifs_delta_prev.get(delta_field), season_mode)
 
     # 5. Model Spread (GFS vs ECMWF on 15d comparable window)

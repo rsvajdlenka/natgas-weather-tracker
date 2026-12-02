@@ -10,6 +10,9 @@ const state = {
   metric: 'hdd',          // 'hdd' | 'tdd' | 'cdd'
   trendWindow: 'total_15d', // 'total_15d' | 'days_8_15' | 'ng_14d'
   showAifs: true,
+  shiftModel: 'gfs',      // 'gfs' | 'ecmwf'
+  shiftRef: 'vs_72h',     // 'vs_prev_run' | 'vs_24h' | 'vs_72h' | 'vs_5d'
+  targetSelection: 'FIXED_MID', // 'FIXED_MID' | 'FIXED_W2' | 'FIXED_W1' | 'YYYY-MM-DD'
   logModel: 'gfs',        // 'gfs' | 'ecmwf' | 'both'
   selectedRegion: 'ALL',
   searchQuery: '',
@@ -18,6 +21,8 @@ const state = {
   charts: {
     trend: null,
     daily: null,
+    shiftBar: null,
+    targetEvo: null,
     seasonal: null,
   },
 };
@@ -203,8 +208,10 @@ function renderKpis() {
   const gfs = d.models.gfs;
   const gfs15 = gfs.windows.total_15d[m];
   const gfs16 = gfs.windows.total_16d ? gfs.windows.total_16d[m] : null;
-  const gfsDeltaPrev = gfs.deltas?.vs_prev_run?.[`total_15d_${m}`];
-  const gfsDelta24h = gfs.deltas?.vs_24h?.[`total_15d_${m}`];
+  const gfsSdPrev = gfs.same_day_shifts?.vs_prev_run?.available ? gfs.same_day_shifts.vs_prev_run[`${m}_diff`] : null;
+  const gfsSd24h = gfs.same_day_shifts?.vs_24h?.available ? gfs.same_day_shifts.vs_24h[`${m}_diff`] : null;
+  const gfsDeltaPrev = gfsSdPrev !== null ? gfsSdPrev : gfs.deltas?.vs_prev_run?.[`total_15d_${m}`];
+  const gfsDelta24h = gfsSd24h !== null ? gfsSd24h : gfs.deltas?.vs_24h?.[`total_15d_${m}`];
 
   document.getElementById('gfs-15d-val').textContent = fmtNum(gfs15, 1);
   document.getElementById('gfs-metric-unit').textContent = `${mLabel} (15d)`;
@@ -216,6 +223,7 @@ function renderKpis() {
   const gfsDpEl = document.getElementById('gfs-delta-prev');
   gfsDpEl.textContent = gfsDeltaPrev !== null && gfsDeltaPrev !== undefined ? fmtSigned(gfsDeltaPrev, 1) : '—';
   gfsDpEl.className = `font-mono-num text-sm font-bold ${deltaColorClass(gfsDeltaPrev)}`;
+  gfsDpEl.title = gfsSdPrev !== null ? 'Čistá zmena len na rovnakých kalendárnych dňoch (bez rolovania)' : 'Zmena 15d súčtu';
 
   const gfsD24El = document.getElementById('gfs-delta-24h');
   gfsD24El.textContent = gfsDelta24h !== null && gfsDelta24h !== undefined ? fmtSigned(gfsDelta24h, 1) : '—';
@@ -230,8 +238,10 @@ function renderKpis() {
   const ecmwf = d.models.ecmwf;
   const aifs = d.models.ecmwf_aifs;
   const ecmwf15 = ecmwf.windows.total_15d[m];
-  const ecmwfDeltaPrev = ecmwf.deltas?.vs_prev_run?.[`total_15d_${m}`];
-  const ecmwfDelta24h = ecmwf.deltas?.vs_24h?.[`total_15d_${m}`];
+  const ecmwfSdPrev = ecmwf.same_day_shifts?.vs_prev_run?.available ? ecmwf.same_day_shifts.vs_prev_run[`${m}_diff`] : null;
+  const ecmwfSd24h = ecmwf.same_day_shifts?.vs_24h?.available ? ecmwf.same_day_shifts.vs_24h[`${m}_diff`] : null;
+  const ecmwfDeltaPrev = ecmwfSdPrev !== null ? ecmwfSdPrev : ecmwf.deltas?.vs_prev_run?.[`total_15d_${m}`];
+  const ecmwfDelta24h = ecmwfSd24h !== null ? ecmwfSd24h : ecmwf.deltas?.vs_24h?.[`total_15d_${m}`];
 
   document.getElementById('ecmwf-15d-val').textContent = fmtNum(ecmwf15, 1);
   document.getElementById('ecmwf-metric-unit').textContent = `${mLabel} (15d)`;
@@ -243,6 +253,7 @@ function renderKpis() {
   const ecmwfDpEl = document.getElementById('ecmwf-delta-prev');
   ecmwfDpEl.textContent = ecmwfDeltaPrev !== null && ecmwfDeltaPrev !== undefined ? fmtSigned(ecmwfDeltaPrev, 1) : '—';
   ecmwfDpEl.className = `font-mono-num text-sm font-bold ${deltaColorClass(ecmwfDeltaPrev)}`;
+  ecmwfDpEl.title = ecmwfSdPrev !== null ? 'Čistá zmena len na rovnakých kalendárnych dňoch (bez rolovania)' : 'Zmena 15d súčtu';
 
   const ecmwfD24El = document.getElementById('ecmwf-delta-24h');
   ecmwfD24El.textContent = ecmwfDelta24h !== null && ecmwfDelta24h !== undefined ? fmtSigned(ecmwfDelta24h, 1) : '—';
@@ -640,6 +651,352 @@ function renderDailyChart() {
   });
 }
 
+// ---------- Rendering: Same-Day Shift Bar Chart (No Calendar Roll) ----------
+
+function renderSameDayShiftChart() {
+  const ctx = document.getElementById('shiftBarChart').getContext('2d');
+  if (state.charts.shiftBar) {
+    state.charts.shiftBar.destroy();
+    state.charts.shiftBar = null;
+  }
+
+  const m = state.metric;
+  const mLabel = metricUpper();
+  const modelObj = state.latest.models[state.shiftModel];
+  const shifts = modelObj?.same_day_shifts || {};
+
+  // Pick selected reference or gracefully fall back to the first available reference
+  let shift = shifts[state.shiftRef];
+  if (!shift || !shift.available) {
+    for (const fallbackKey of ['vs_72h', 'vs_5d', 'vs_24h', 'vs_prev_run']) {
+      if (shifts[fallbackKey]?.available) {
+        shift = shifts[fallbackKey];
+        state.shiftRef = fallbackKey;
+        const sel = document.getElementById('shift-ref-select');
+        if (sel) sel.value = fallbackKey;
+        break;
+      }
+    }
+  }
+
+  const sumText = document.getElementById('shift-summary-text');
+  const sumTemp = document.getElementById('shift-summary-temp');
+
+  if (!shift || !shift.available || !shift.by_date?.length) {
+    sumText.textContent = 'Zatiaľ chýba starší beh s dennými dátami na porovnanie rovnakých dní.';
+    sumTemp.textContent = '—';
+    return;
+  }
+
+  const diffField = `${m}_diff`;
+  const totalDiff = shift[diffField];
+  const diffColor = deltaColorClass(totalDiff);
+  const directionText =
+    Math.abs(totalDiff) < 0.5
+      ? 'bez výraznej zmeny'
+      : totalDiff > 0
+      ? m === 'cdd'
+        ? 'oteplenie / vyšší dopyt (Bullish)'
+        : 'ochladenie / vyšší dopyt (Bullish)'
+      : m === 'cdd'
+      ? 'ochladenie / nižší dopyt (Bearish)'
+      : 'oteplenie / nižší dopyt (Bearish)';
+
+  sumText.innerHTML =
+    `<span class="font-semibold text-slate-100">${shift.common_days} rovnakých dní</span> ` +
+    `(${fmtDayLabel(shift.start_date)}–${fmtDayLabel(shift.end_date)} vs. beh ${escapeHtml(shift.ref_run_id || '')}): ` +
+    `<strong class="font-mono-num ${diffColor}">${fmtSigned(totalDiff, 1)} ${mLabel}</strong> ` +
+    `<span class="text-slate-400">· ${directionText}</span>`;
+
+  const tDiff = shift.avg_temp_diff_f;
+  sumTemp.innerHTML =
+    `Teplota: <strong class="${tDiff < 0 ? 'text-sky-400' : tDiff > 0 ? 'text-rose-400' : 'text-slate-300'}">${fmtSigned(tDiff, 1)} °F</strong>`;
+
+  const labels = shift.by_date.map((r) => fmtDayLabel(r.date));
+  const diffs = shift.by_date.map((r) => r[diffField]);
+  const barColors = diffs.map((v) =>
+    v >= 0 ? 'rgba(16, 185, 129, 0.78)' : 'rgba(244, 63, 94, 0.78)'
+  );
+  const borderColors = diffs.map((v) => (v >= 0 ? '#10b981' : '#f43f5e'));
+
+  state.charts.shiftBar = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: `Zmena ${mLabel} (${state.shiftModel.toUpperCase()} na rovnakých dňoch)`,
+          data: diffs,
+          backgroundColor: barColors,
+          borderColor: borderColors,
+          borderWidth: 1,
+          borderRadius: 3,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#0e1420',
+          borderColor: 'rgba(148,163,184,0.25)',
+          borderWidth: 1,
+          titleColor: '#f8fafc',
+          bodyColor: '#cbd5e1',
+          callbacks: {
+            title: (items) => {
+              const row = shift.by_date[items[0].dataIndex];
+              return `Dátum ${row.date} (${fmtDayLabel(row.date)})`;
+            },
+            label: (item) => {
+              const row = shift.by_date[item.dataIndex];
+              return `Zmena ${mLabel}: ${fmtSigned(row[diffField], 2)} ${mLabel}`;
+            },
+            afterLabel: (item) => {
+              const row = shift.by_date[item.dataIndex];
+              const oldVal = m === 'hdd' ? row.ref_hdd : m === 'cdd' ? row.ref_cdd : row.ref_hdd + row.ref_cdd;
+              const newVal = m === 'hdd' ? row.cur_hdd : m === 'cdd' ? row.cur_cdd : row.cur_hdd + row.cur_cdd;
+              return [
+                `Stará predpoveď: ${fmtNum(oldVal, 1)} ${mLabel} (${fmtNum(row.ref_temp_f, 1)} °F)`,
+                `Nová predpoveď: ${fmtNum(newVal, 1)} ${mLabel} (${fmtNum(row.cur_temp_f, 1)} °F)`,
+                `Zmena teploty: ${fmtSigned(row.temp_diff_f, 1)} °F`,
+              ];
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { color: COLORS.tick, font: { size: 10 } },
+        },
+        y: {
+          grid: { color: COLORS.grid },
+          title: { display: true, text: `Delta ${mLabel} (+ chladnejšie / − teplejšie)`, color: COLORS.tick, font: { size: 10 } },
+          ticks: {
+            color: COLORS.tick,
+            font: { size: 11, family: 'JetBrains Mono' },
+            callback: (v) => (v > 0 ? `+${v}` : `${v}`),
+          },
+        },
+      },
+    },
+  });
+}
+
+// ---------- Rendering: Fixed Target Date / Week Evolution vs NG=F ----------
+
+function populateTargetDateSelect() {
+  const select = document.getElementById('target-date-select');
+  const gfsDaily = state.latest.models.gfs.daily || [];
+  if (!select || !gfsDaily.length) return;
+
+  const prevValue = state.targetSelection;
+  const dates = gfsDaily.map((d) => d.date);
+
+  const midStart = dates[3] || dates[0];
+  const midEnd = dates[Math.min(9, dates.length - 1)];
+  const w2Start = dates[7] || dates[0];
+  const w2End = dates[Math.min(13, dates.length - 1)];
+  const w1Start = dates[0];
+  const w1End = dates[Math.min(6, dates.length - 1)];
+
+  const opts = [
+    { value: 'FIXED_MID', label: `Fixný blok o 4–10 dní (${fmtDayLabel(midStart)}–${fmtDayLabel(midEnd)})` },
+    { value: 'FIXED_W2', label: `Fixný 2. týždeň (${fmtDayLabel(w2Start)}–${fmtDayLabel(w2End)})` },
+    { value: 'FIXED_W1', label: `Fixný 1. týždeň (${fmtDayLabel(w1Start)}–${fmtDayLabel(w1End)})` },
+  ];
+
+  gfsDaily.forEach((d) => {
+    opts.push({
+      value: d.date,
+      label: `Konkrétny deň: ${fmtDayLabel(d.date)} (Deň ${d.day})`,
+    });
+  });
+
+  select.innerHTML = opts
+    .map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`)
+    .join('');
+
+  if (opts.some((o) => o.value === prevValue)) {
+    select.value = prevValue;
+  } else {
+    state.targetSelection = 'FIXED_MID';
+    select.value = 'FIXED_MID';
+  }
+}
+
+function renderTargetEvolutionChart() {
+  const ctx = document.getElementById('targetEvoChart').getContext('2d');
+  if (state.charts.targetEvo) {
+    state.charts.targetEvo.destroy();
+    state.charts.targetEvo = null;
+  }
+
+  const gfsDaily = state.latest.models.gfs.daily || [];
+  const dates = gfsDaily.map((d) => d.date);
+  if (!dates.length) return;
+
+  let targetDates = [];
+  let targetTitle = '';
+  if (state.targetSelection === 'FIXED_MID') {
+    targetDates = dates.slice(3, 10);
+    targetTitle = `Fixný blok (${fmtDayLabel(targetDates[0])}–${fmtDayLabel(targetDates[targetDates.length - 1])}, ${targetDates.length} dní)`;
+  } else if (state.targetSelection === 'FIXED_W2') {
+    targetDates = dates.slice(7, 14);
+    targetTitle = `Fixný 2. týždeň (${fmtDayLabel(targetDates[0])}–${fmtDayLabel(targetDates[targetDates.length - 1])}, ${targetDates.length} dní)`;
+  } else if (state.targetSelection === 'FIXED_W1') {
+    targetDates = dates.slice(0, 7);
+    targetTitle = `Fixný 1. týždeň (${fmtDayLabel(targetDates[0])}–${fmtDayLabel(targetDates[targetDates.length - 1])}, ${targetDates.length} dní)`;
+  } else {
+    targetDates = [state.targetSelection];
+    targetTitle = `Konkrétny deň ${fmtDayLabel(state.targetSelection)}`;
+  }
+
+  const m = state.metric;
+  const mLabel = metricUpper();
+  const runs = (state.history?.runs || []).slice(-32);
+
+  function extractTargetVal(run, modelKey) {
+    const dailyMap = run?.[modelKey]?.daily;
+    if (!dailyMap) return null;
+    // Require full coverage of all target dates so every point compares exact identical dates
+    let sum = 0;
+    for (const dt of targetDates) {
+      const entry = dailyMap[dt];
+      if (!entry) return null;
+      if (m === 'hdd') sum += entry.h;
+      else if (m === 'cdd') sum += entry.c;
+      else sum += entry.h + entry.c;
+    }
+    return Number(sum.toFixed(2));
+  }
+
+  const plotted = [];
+  for (const r of runs) {
+    const gv = extractTargetVal(r, 'gfs');
+    const ev = extractTargetVal(r, 'ecmwf');
+    if (gv === null && ev === null) continue;
+    const dt = r.timestamp_utc ? r.timestamp_utc.slice(5, 10).split('-').reverse().join('.') : '';
+    plotted.push({
+      label: `${dt} ${r.run_cycle || ''}`,
+      gfs: gv,
+      ecmwf: ev,
+      ng: r.ng_price ?? null,
+    });
+  }
+
+  const datesEl = document.getElementById('target-evo-dates');
+  const shiftEl = document.getElementById('target-evo-shift');
+  datesEl.textContent = `${targetTitle} · ${plotted.length} behov v archíve`;
+
+  const validGfs = plotted.filter((p) => p.gfs !== null);
+  const validEcmwf = plotted.filter((p) => p.ecmwf !== null);
+  const parts = [];
+  if (validGfs.length >= 2) {
+    const dG = validGfs[validGfs.length - 1].gfs - validGfs[0].gfs;
+    parts.push(`GFS: <span class="${deltaColorClass(dG)}">${fmtSigned(dG, 1)}</span>`);
+  }
+  if (validEcmwf.length >= 2) {
+    const dE = validEcmwf[validEcmwf.length - 1].ecmwf - validEcmwf[0].ecmwf;
+    parts.push(`ECMWF: <span class="${deltaColorClass(dE)}">${fmtSigned(dE, 1)}</span>`);
+  }
+  shiftEl.innerHTML = parts.length ? `Zmena za celé obdobie: ${parts.join(' · ')} ${mLabel}` : 'Čaká sa na viac behov pre tieto dátumy';
+
+  state.charts.targetEvo = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: plotted.map((p) => p.label),
+      datasets: [
+        {
+          label: `GFS (${mLabel})`,
+          data: plotted.map((p) => p.gfs),
+          yAxisID: 'y',
+          borderColor: COLORS.gfs,
+          backgroundColor: COLORS.gfs,
+          borderWidth: 2.4,
+          pointRadius: 3.5,
+          tension: 0.25,
+          spanGaps: true,
+        },
+        {
+          label: `ECMWF (${mLabel})`,
+          data: plotted.map((p) => p.ecmwf),
+          yAxisID: 'y',
+          borderColor: COLORS.ecmwf,
+          backgroundColor: COLORS.ecmwf,
+          borderWidth: 2.4,
+          pointRadius: 3.5,
+          tension: 0.25,
+          spanGaps: true,
+        },
+        {
+          label: 'NG=F ($/MMBtu)',
+          data: plotted.map((p) => p.ng),
+          yAxisID: 'y1',
+          borderColor: COLORS.ng,
+          backgroundColor: COLORS.ng,
+          borderDash: [5, 4],
+          borderWidth: 2,
+          pointRadius: 3,
+          pointStyle: 'rectRot',
+          tension: 0.2,
+          spanGaps: true,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { labels: { color: '#cbd5e1', boxWidth: 11, font: { size: 11 } } },
+        tooltip: {
+          backgroundColor: '#0e1420',
+          borderColor: 'rgba(148,163,184,0.25)',
+          borderWidth: 1,
+          titleColor: '#f8fafc',
+          bodyColor: '#cbd5e1',
+          callbacks: {
+            label: (item) => {
+              if (item.raw === null || item.raw === undefined) return `${item.dataset.label}: —`;
+              if (item.dataset.yAxisID === 'y1') {
+                return `${item.dataset.label}: $${Number(item.raw).toFixed(3)}`;
+              }
+              return `${item.dataset.label}: ${Number(item.raw).toFixed(1)} ${mLabel}`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { color: COLORS.grid },
+          ticks: { color: COLORS.tick, font: { size: 10 } },
+        },
+        y: {
+          position: 'left',
+          title: { display: true, text: `${mLabel} (rovnaké dátumy)`, color: COLORS.tick, font: { size: 11 } },
+          grid: { color: COLORS.grid },
+          ticks: { color: COLORS.tick, font: { size: 11, family: 'JetBrains Mono' } },
+        },
+        y1: {
+          position: 'right',
+          title: { display: true, text: 'NG=F ($/MMBtu)', color: COLORS.ng, font: { size: 11 } },
+          grid: { drawOnChartArea: false },
+          ticks: {
+            color: COLORS.ng,
+            font: { size: 11, family: 'JetBrains Mono' },
+            callback: (v) => `$${Number(v).toFixed(2)}`,
+          },
+        },
+      },
+    },
+  });
+}
+
 // ---------- Rendering: Bonus Seasonal Week 3-4 Chart ----------
 
 function renderSeasonalSection() {
@@ -752,7 +1109,7 @@ function renderRunLog() {
   const m = state.metric;
 
   if (!runs.length) {
-    tbody.innerHTML = '<tr><td colspan="10" class="py-6 text-center font-sans text-slate-500">Zatiaľ nie sú k dispozícii žiadne záznamy.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="11" class="py-6 text-center font-sans text-slate-500">Zatiaľ nie sú k dispozícii žiadne záznamy.</td></tr>';
     return;
   }
 
@@ -767,6 +1124,7 @@ function renderRunLog() {
       const d815 = md[`days_8_15_${m}`];
       const d15 = md[`total_15d_${m}`];
       const d16 = mkey === 'gfs' ? md[`total_16d_${m}`] : null;
+      const sdDelta = md[`same_day_delta_${m}`];
       const delta = md[`delta_prev_${m}`];
       const sig = signalBadgeProps(md.signal);
       const modelTag =
@@ -787,7 +1145,8 @@ function renderRunLog() {
           <td class="px-3 py-2.5 text-right font-semibold text-slate-100">${fmtNum(d815, 1)}</td>
           <td class="px-3 py-2.5 text-right font-bold text-slate-50">${fmtNum(d15, 1)}</td>
           <td class="px-3 py-2.5 text-right text-slate-400">${d16 !== null && d16 !== undefined ? fmtNum(d16, 1) : '—'}</td>
-          <td class="px-3 py-2.5 text-right font-bold ${deltaColorClass(delta)}">${fmtSigned(delta, 1)}</td>
+          <td class="px-3 py-2.5 text-right font-bold ${deltaColorClass(sdDelta)}">${fmtSigned(sdDelta, 1)}</td>
+          <td class="px-3 py-2.5 text-right text-slate-400">${fmtSigned(delta, 1)}</td>
           <td class="px-3 py-2.5 font-sans"><span class="${sig.cls}">${sig.text}</span></td>
           <td class="py-2.5 pl-3 text-right font-semibold text-amber-300">${run.ng_price != null ? '$' + fmtNum(run.ng_price, 3) : '—'}</td>
         </tr>
@@ -942,6 +1301,9 @@ function renderAll() {
   renderKpis();
   renderTrendChart();
   renderDailyChart();
+  renderSameDayShiftChart();
+  populateTargetDateSelect();
+  renderTargetEvolutionChart();
   renderSeasonalSection();
   renderRunLog();
   renderRegions();
@@ -957,9 +1319,32 @@ function wireEvents() {
       renderKpis();
       renderTrendChart();
       renderDailyChart();
+      renderSameDayShiftChart();
+      renderTargetEvolutionChart();
       renderSeasonalSection();
       renderRunLog();
     });
+  });
+
+  // Same-Day Shift model switcher (GFS / ECMWF)
+  document.querySelectorAll('[data-shift-model]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.shiftModel = btn.getAttribute('data-shift-model');
+      document.querySelectorAll('[data-shift-model]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderSameDayShiftChart();
+    });
+  });
+
+  // Same-Day Shift reference run selector
+  document.getElementById('shift-ref-select').addEventListener('change', (e) => {
+    state.shiftRef = e.target.value;
+    renderSameDayShiftChart();
+  });
+
+  // Fixed target date / week evolution selector
+  document.getElementById('target-date-select').addEventListener('change', (e) => {
+    state.targetSelection = e.target.value;
+    renderTargetEvolutionChart();
   });
 
   // Trend chart window switcher

@@ -326,6 +326,91 @@
       </div>
     </section>
 
+    <!-- SECTION 2B: Same-Day Forecast Shift (No Calendar Roll) & Target Date Evolution vs NG=F -->
+    <section aria-label="Zmena predpovede na rovnakých dňoch" class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+
+      <!-- Left: Per-Date Shift (Current vs Past Run on Exact Same Calendar Days) -->
+      <div class="desk-panel rounded-xl p-4 sm:p-5 xl:col-span-6">
+        <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold tracking-tight text-slate-100 sm:text-base">
+              Zmena predpovede na rovnakých dňoch <span class="font-normal text-slate-400">(bez rolovania kalendára)</span>
+            </h2>
+            <p class="mt-0.5 text-xs text-slate-400">
+              Porovnanie dnešného behu proti staršiemu behu len na prekrývajúcich sa kalendárnych dňoch
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="seg-group" role="group" aria-label="Model pre porovnanie rovnakých dní">
+              <button id="shift-model-gfs" class="seg-btn active" data-shift-model="gfs" type="button">GFS</button>
+              <button id="shift-model-ecmwf" class="seg-btn" data-shift-model="ecmwf" type="button">ECMWF</button>
+            </div>
+            <select
+              id="shift-ref-select"
+              aria-label="Referenčný starší beh"
+              class="rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500/70"
+            >
+              <option value="vs_prev_run">vs. Predošlý beh</option>
+              <option value="vs_24h">vs. 24h dozadu</option>
+              <option value="vs_72h" selected>vs. 3 dni dozadu</option>
+              <option value="vs_5d">vs. 5 dní dozadu</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="shift-summary-bar" class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/75 px-3 py-2 text-xs">
+          <span id="shift-summary-text" class="text-slate-300">Načítavam porovnanie rovnakých dní...</span>
+          <span id="shift-summary-temp" class="font-mono-num text-slate-400">--</span>
+        </div>
+
+        <div class="chart-box-daily">
+          <canvas id="shiftBarChart"></canvas>
+        </div>
+
+        <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[11px] text-slate-400">
+          <span><span class="text-emerald-400 font-semibold">Zelený stĺpec (+)</span> = daný deň sa ochladil (Bullish pre plyn)</span>
+          <span><span class="text-rose-400 font-semibold">Červený stĺpec (−)</span> = daný deň sa oteplil (Bearish pre plyn)</span>
+        </div>
+      </div>
+
+      <!-- Right: Fixed Target Date / Week Evolution Across Past Runs vs NG=F -->
+      <div class="desk-panel rounded-xl p-4 sm:p-5 xl:col-span-6">
+        <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold tracking-tight text-slate-100 sm:text-base">
+              Vývoj predpovede pre konkrétne dátumy vs. <span class="text-amber-400">NG=F</span>
+            </h2>
+            <p id="target-evo-subtitle" class="mt-0.5 text-xs text-slate-400">
+              Ako sa v čase menila predpoveď pre tie isté budúce dni a ako reagovala cena plynu
+            </p>
+          </div>
+
+          <select
+            id="target-date-select"
+            aria-label="Výber cieľového obdobia alebo dňa"
+            class="max-w-full rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500/70"
+          >
+            <!-- Populated dynamically -->
+          </select>
+        </div>
+
+        <div id="target-evo-summary" class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/75 px-3 py-2 text-xs">
+          <span id="target-evo-dates" class="text-slate-300">--</span>
+          <span id="target-evo-shift" class="font-mono-num font-semibold text-slate-200">--</span>
+        </div>
+
+        <div class="chart-box-daily">
+          <canvas id="targetEvoChart"></canvas>
+        </div>
+
+        <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[11px] text-slate-400">
+          <span>Sleduje rovnaké pevné kalendárne dni naprieč všetkými uloženými behmi</span>
+          <span>Pravá os: cena NG=F ($/MMBtu)</span>
+        </div>
+      </div>
+    </section>
+
     <!-- SECTION 3: Bonus Week 3-4 Seasonal Outlook (Days 16-30) -->
     <section id="seasonal-section" class="desk-panel hidden rounded-xl p-4 sm:p-5">
       <div class="mb-4 flex flex-wrap items-start justify-between gap-4">
@@ -367,7 +452,7 @@
             História posledných behov (Run-to-Run Log)
           </h2>
           <p class="mt-0.5 text-xs text-slate-400">
-            Posledných 20 aktualizácií s rozpadom na Dni 1–7, Dni 8–15, Spolu 15d/16d, deltou a cenou NG=F
+            Posledných 20 aktualizácií vrátane čistej delty na rovnakých kalendárnych dňoch (bez efektu rolovania) a ceny NG=F
           </p>
         </div>
 
@@ -379,7 +464,7 @@
       </div>
 
       <div class="overflow-x-auto">
-        <table class="w-full min-w-[760px] border-collapse text-left text-xs">
+        <table class="w-full min-w-[840px] border-collapse text-left text-xs">
           <thead>
             <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
               <th class="py-2.5 pr-3 font-semibold">Čas behu (UTC)</th>
@@ -389,14 +474,15 @@
               <th class="px-3 py-2.5 text-right font-semibold">Dni 8–15</th>
               <th class="px-3 py-2.5 text-right font-semibold">Spolu 15d</th>
               <th class="px-3 py-2.5 text-right font-semibold">Spolu 16d</th>
-              <th class="px-3 py-2.5 text-right font-semibold">Delta vs. predošlý</th>
+              <th class="px-3 py-2.5 text-right font-semibold text-sky-300" title="Čistá zmena len na rovnakých kalendárnych dňoch (bez rolovania)">Delta (rovnaké dni)</th>
+              <th class="px-3 py-2.5 text-right font-semibold" title="Zmena celkového 15-dňového súčtu vrátane posunu okna o deň">Delta 15d</th>
               <th class="px-3 py-2.5 font-semibold">Signál</th>
               <th class="py-2.5 pl-3 text-right font-semibold">Cena NG=F</th>
             </tr>
           </thead>
           <tbody id="run-log-tbody" class="divide-y divide-slate-800/60 font-mono-num">
             <tr>
-              <td colspan="10" class="py-6 text-center font-sans text-slate-500">Načítavam históriu behov...</td>
+              <td colspan="11" class="py-6 text-center font-sans text-slate-500">Načítavam históriu behov...</td>
             </tr>
           </tbody>
         </table>
