@@ -682,7 +682,26 @@ def fetch_natural_gas_data(now_utc: datetime, existing_latest: dict[str, Any] | 
                 }
             )
 
-        # Also check intraday bars for freshest live quote & holiday/market status check
+        # Fetch 14-day hourly intraday bars for exact release-time matching & post-run reaction analysis
+        history_hourly: list[dict[str, Any]] = []
+        try:
+            hourly_df = ticker.history(period="14d", interval="1h", auto_adjust=False)
+            if hourly_df is not None and not hourly_df.empty:
+                hourly_df = hourly_df.dropna(subset=["Close"])
+                for ts, row in hourly_df.tail(260).iterrows():
+                    utc_iso = ts.to_pydatetime().astimezone(timezone.utc).replace(microsecond=0).isoformat()
+                    history_hourly.append(
+                        {
+                            "t": utc_iso,
+                            "c": round(float(row["Close"]), 3),
+                            "h": round(float(row["High"]), 3),
+                            "l": round(float(row["Low"]), 3),
+                        }
+                    )
+        except Exception as hr_exc:
+            logger.debug("Hourly NG=F fetch failed (non-fatal): %s", hr_exc)
+
+        # Also check 15m intraday bars for freshest live quote & holiday/market status check
         last_intraday_utc: datetime | None = None
         intraday_price: float | None = None
         intraday_high: float | None = None
@@ -735,6 +754,7 @@ def fetch_natural_gas_data(now_utc: datetime, existing_latest: dict[str, Any] | 
             "market_status": "Market Open" if market_open else "Market Closed",
             "quote_time_utc": quote_time,
             "history_14d": history_14d,
+            "history_hourly": history_hourly,
         }
     except Exception as exc:
         logger.warning("yfinance NG=F fetch failed: %s", exc)
@@ -742,6 +762,7 @@ def fetch_natural_gas_data(now_utc: datetime, existing_latest: dict[str, Any] | 
             cached = dict(existing_latest["natural_gas"])
             cached["market_open"] = False
             cached["market_status"] = "Market Closed"
+            cached.setdefault("history_hourly", [])
             return cached
         return {
             "ticker": "NG=F",
@@ -757,6 +778,7 @@ def fetch_natural_gas_data(now_utc: datetime, existing_latest: dict[str, Any] | 
             "market_status": "Market Closed",
             "quote_time_utc": now_utc.isoformat(),
             "history_14d": [],
+            "history_hourly": [],
         }
 
 
@@ -776,7 +798,7 @@ def classify_signal(delta_value: float | None, season_mode: str) -> dict[str, st
         return {
             "bias": "Neutral",
             "label_sk": "Prvý beh (bez delty)",
-            "reason_sk": "Čaká sa na ďalší 6h beh modelu pre výpočet zmeny.",
+            "reason_sk": "Čaká sa na ďalší beh modelu pre výpočet zmeny.",
         }
     if abs(delta_value) < 1.0:
         return {
@@ -803,14 +825,28 @@ def classify_signal(delta_value: float | None, season_mode: str) -> dict[str, st
 
 
 def get_synoptic_cycle(now_utc: datetime) -> tuple[str, str]:
-    """Map current UTC time to the most recently completed synoptic model cycle (00z/06z/12z/18z)."""
-    # Models typically complete ~1-2h after synoptic hour (cron runs at 01:30, 07:30, 13:30, 19:30 UTC)
-    shifted = now_utc - timedelta(hours=1)
-    cycle_hour = (shifted.hour // 6) * 6
-    cycle_dt = shifted.replace(hour=cycle_hour, minute=0, second=0, microsecond=0)
-    cycle_label = f"{cycle_hour:02d}z"
-    run_id = cycle_dt.strftime("%Y-%m-%dT%HZ")
-    return cycle_label, run_id
+    """
+    Map current UTC time to the exact GFS/ECMWF model release window:
+      05:xx UTC -> 00z GFS | 07:xx UTC -> 00z EC | 11:xx UTC -> 06z GFS
+      17:xx UTC -> 12z GFS | 19:xx UTC -> 12z EC | 23:xx UTC -> 18z GFS
+    """
+    h = now_utc.hour
+    date_str = now_utc.strftime("%Y-%m-%d")
+    if 4 <= h < 7:
+        return "00z GFS", f"{date_str}T00Z-GFS"
+    if 7 <= h < 10:
+        return "00z EC", f"{date_str}T00Z-EC"
+    if 10 <= h < 16:
+        return "06z GFS", f"{date_str}T06Z-GFS"
+    if 16 <= h < 19:
+        return "12z GFS", f"{date_str}T12Z-GFS"
+    if 19 <= h < 22:
+        return "12z EC", f"{date_str}T12Z-EC"
+    # 22..23 UTC -> same day 18z GFS; 00..03 UTC -> previous day 18z GFS
+    if h < 4:
+        prev_date = (now_utc - timedelta(days=1)).strftime("%Y-%m-%d")
+        return "18z GFS", f"{prev_date}T18Z-GFS"
+    return "18z GFS", f"{date_str}T18Z-GFS"
 
 
 def compute_deltas_for_model(
@@ -1182,6 +1218,88 @@ def enrich_history_deltas(runs: list[dict[str, Any]], season_mode: str) -> list[
     return runs
 
 
+def attach_ng_reactions(
+    runs: list[dict[str, Any]],
+    history_hourly: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """
+    Match each weather model release timestamp to exact hourly NG=F bars:
+      - ng_price: hourly price at (or immediately before) the model release
+      - ng_price_after_2h / ng_reaction_2h_pct: market move ~2h after release
+      - ng_price_after_6h / ng_reaction_6h_pct: market move ~6h after release
+        (or on the first Globex reopen bar if released during weekend close)
+    """
+    if not history_hourly:
+        return runs
+
+    parsed_bars: list[tuple[datetime, float]] = []
+    for bar in history_hourly:
+        try:
+            dt = datetime.fromisoformat(bar["t"])
+            parsed_bars.append((dt, float(bar["c"])))
+        except Exception:
+            continue
+    if not parsed_bars:
+        return runs
+    parsed_bars.sort(key=lambda x: x[0])
+
+    for run in runs:
+        try:
+            run_dt = datetime.fromisoformat(run["timestamp_utc"])
+        except Exception:
+            continue
+
+        # Closest hourly bar at or before run_dt (within 72h to handle weekends)
+        before = [b for b in parsed_bars if b[0] <= run_dt + timedelta(minutes=30)]
+        base_bar = before[-1] if before else None
+        if base_bar is not None and (run_dt - base_bar[0]).total_seconds() <= 72 * 3600:
+            base_price = base_bar[1]
+            # For backfilled runs or runs without a locked live intraday price, sync exact hourly close
+            if run.get("source") == "previous_runs_backfill" or run.get("ng_price") is None:
+                run["ng_price"] = round(base_price, 3)
+            run["ng_price_at_run"] = round(base_price, 3)
+            run["ng_price_time_utc"] = base_bar[0].isoformat()
+            run["ng_market_at_run"] = "open" if abs((run_dt - base_bar[0]).total_seconds()) <= 2 * 3600 else "closed"
+        else:
+            base_price = run.get("ng_price")
+
+        if base_price is None or base_price <= 0:
+            continue
+
+        # Helper to find first hourly bar at or after target offset (captures weekend reopen gap too!)
+        def find_post_bar(min_hours: float, max_hours: float) -> tuple[datetime, float] | None:
+            min_dt = run_dt + timedelta(hours=min_hours)
+            max_dt = run_dt + timedelta(hours=max_hours)
+            after = [b for b in parsed_bars if min_dt <= b[0] <= max_dt]
+            return after[0] if after else None
+
+        # +2h reaction (or next reopen within 60h if weekend)
+        bar_2h = find_post_bar(1.5, 4.5)
+        if bar_2h is not None:
+            p2 = bar_2h[1]
+            run["ng_price_after_2h"] = round(p2, 3)
+            run["ng_reaction_2h_pct"] = round(((p2 - base_price) / base_price) * 100.0, 2)
+        else:
+            run.setdefault("ng_price_after_2h", None)
+            run.setdefault("ng_reaction_2h_pct", None)
+
+        # +6h reaction (allow up to 64h window to catch Friday/Saturday -> Sunday 18:00 ET Globex gap)
+        bar_6h = find_post_bar(5.0, 64.0)
+        if bar_6h is not None:
+            p6 = bar_6h[1]
+            run["ng_price_after_6h"] = round(p6, 3)
+            run["ng_reaction_6h_abs"] = round(p6 - base_price, 3)
+            run["ng_reaction_6h_pct"] = round(((p6 - base_price) / base_price) * 100.0, 2)
+            run["ng_reaction_6h_hours"] = round((bar_6h[0] - run_dt).total_seconds() / 3600.0, 1)
+        else:
+            run.setdefault("ng_price_after_6h", None)
+            run.setdefault("ng_reaction_6h_abs", None)
+            run.setdefault("ng_reaction_6h_pct", None)
+            run.setdefault("ng_reaction_6h_hours", None)
+
+    return runs
+
+
 def main() -> None:
     now_utc = datetime.now(timezone.utc)
     run_cycle, run_id = get_synoptic_cycle(now_utc)
@@ -1300,8 +1418,8 @@ def main() -> None:
         spread_summary = f"ECMWF je chladnejší než GFS o +{abs(hdd_diff_15d):.1f} HDD (15d)."
 
     # Consensus signal combining GFS + ECMWF primary deltas
-    g_d = gfs_delta_prev.get(delta_field)
-    e_d = ecmwf_delta_prev.get(delta_field)
+    g_d = gfs_primary_delta
+    e_d = ecmwf_primary_delta
     if g_d is not None and e_d is not None:
         consensus_signal = classify_signal((g_d + e_d) / 2.0, season_mode)
     else:
@@ -1352,7 +1470,12 @@ def main() -> None:
 
     replaced = False
     for idx, existing in enumerate(history_runs):
-        if existing.get("run_id") == run_id:
+        existing_rid = existing.get("run_id", "")
+        same_slot = existing_rid == run_id or (
+            existing.get("source") == "live"
+            and abs((now_utc - datetime.fromisoformat(existing["timestamp_utc"])).total_seconds()) < 5400
+        )
+        if same_slot:
             history_runs[idx] = current_history_entry
             replaced = True
             break
@@ -1360,6 +1483,7 @@ def main() -> None:
         history_runs.append(current_history_entry)
 
     history_runs = enrich_history_deltas(history_runs, season_mode)[-MAX_HISTORY_RUNS:]
+    history_runs = attach_ng_reactions(history_runs, ng_data.get("history_hourly", []))
 
     # 9. Assemble latest.json & history.json
     latest_payload = {

@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-02T16:46:30+00:00",
+  "updated_at_utc": "2026-12-02T17:00:05+00:00",
   "season_mode": "heating",
   "primary_metric": "hdd",
   "runs_count": 6,
@@ -9,7 +9,7 @@
       "run_id": "2026-11-27T12Z",
       "run_cycle": "12z",
       "source": "previous_runs_backfill",
-      "ng_price": 3.491,
+      "ng_price": 3.68,
       "ng_change_pct": null,
       "gfs": {
         "days_1_7_hdd": 87.41,
@@ -211,14 +211,23 @@
         "same_day_delta_tdd": null,
         "same_day_common_days": null,
         "signal": "Neutral"
-      }
+      },
+      "ng_price_at_run": 3.68,
+      "ng_price_time_utc": "2026-11-26T04:00:00+00:00",
+      "ng_market_at_run": "closed",
+      "ng_price_after_2h": 3.52,
+      "ng_reaction_2h_pct": -4.35,
+      "ng_price_after_6h": 3.509,
+      "ng_reaction_6h_abs": -0.171,
+      "ng_reaction_6h_pct": -4.65,
+      "ng_reaction_6h_hours": 5.5
     },
     {
       "timestamp_utc": "2026-11-28T12:00:00+00:00",
       "run_id": "2026-11-28T12Z",
       "run_cycle": "12z",
       "source": "previous_runs_backfill",
-      "ng_price": 3.491,
+      "ng_price": 3.509,
       "ng_change_pct": null,
       "gfs": {
         "days_1_7_hdd": 85.63,
@@ -420,14 +429,23 @@
         "same_day_delta_tdd": -2.55,
         "same_day_common_days": 14,
         "signal": "Bearish"
-      }
+      },
+      "ng_price_at_run": 3.509,
+      "ng_price_time_utc": "2026-11-27T17:30:00+00:00",
+      "ng_market_at_run": "closed",
+      "ng_price_after_2h": null,
+      "ng_reaction_2h_pct": null,
+      "ng_price_after_6h": 3.432,
+      "ng_reaction_6h_abs": -0.077,
+      "ng_reaction_6h_pct": -2.19,
+      "ng_reaction_6h_hours": 35.0
     },
     {
       "timestamp_utc": "2026-11-29T12:00:00+00:00",
       "run_id": "2026-11-29T12Z",
       "run_cycle": "12z",
       "source": "previous_runs_backfill",
-      "ng_price": 3.491,
+      "ng_price": 3.509,
       "ng_change_pct": null,
       "gfs": {
         "days_1_7_hdd": 79.69,
@@ -629,14 +647,23 @@
         "same_day_delta_tdd": -1.5,
         "same_day_common_days": 14,
         "signal": "Bearish"
-      }
+      },
+      "ng_price_at_run": 3.509,
+      "ng_price_time_utc": "2026-11-27T17:30:00+00:00",
+      "ng_market_at_run": "closed",
+      "ng_price_after_2h": null,
+      "ng_reaction_2h_pct": null,
+      "ng_price_after_6h": 3.432,
+      "ng_reaction_6h_abs": -0.077,
+      "ng_reaction_6h_pct": -2.19,
+      "ng_reaction_6h_hours": 11.0
     },
     {
       "timestamp_utc": "2026-11-30T12:00:00+00:00",
       "run_id": "2026-11-30T12Z",
       "run_cycle": "12z",
       "source": "previous_runs_backfill",
-      "ng_price": 3.383,
+      "ng_price": 3.409,
       "ng_change_pct": null,
       "gfs": {
         "days_1_7_hdd": 76.2,
@@ -838,14 +865,23 @@
         "same_day_delta_tdd": -0.41,
         "same_day_common_days": 14,
         "signal": "Neutral"
-      }
+      },
+      "ng_price_at_run": 3.409,
+      "ng_price_time_utc": "2026-11-30T12:00:00+00:00",
+      "ng_market_at_run": "open",
+      "ng_price_after_2h": 3.424,
+      "ng_reaction_2h_pct": 0.44,
+      "ng_price_after_6h": 3.396,
+      "ng_reaction_6h_abs": -0.013,
+      "ng_reaction_6h_pct": -0.38,
+      "ng_reaction_6h_hours": 5.0
     },
     {
       "timestamp_utc": "2026-12-01T12:00:00+00:00",
       "run_id": "2026-12-01T12Z",
       "run_cycle": "12z",
       "source": "previous_runs_backfill",
-      "ng_price": 3.485,
+      "ng_price": 3.455,
       "ng_change_pct": null,
       "gfs": {
         "days_1_7_hdd": 88.2,
@@ -1047,15 +1083,24 @@
         "same_day_delta_tdd": 0.22,
         "same_day_common_days": 14,
         "signal": "Neutral"
-      }
+      },
+      "ng_price_at_run": 3.455,
+      "ng_price_time_utc": "2026-12-01T12:00:00+00:00",
+      "ng_market_at_run": "open",
+      "ng_price_after_2h": 3.555,
+      "ng_reaction_2h_pct": 2.89,
+      "ng_price_after_6h": 3.503,
+      "ng_reaction_6h_abs": 0.048,
+      "ng_reaction_6h_pct": 1.39,
+      "ng_reaction_6h_hours": 5.0
     },
     {
-      "timestamp_utc": "2026-12-02T16:46:30+00:00",
-      "run_id": "2026-12-02T12Z",
-      "run_cycle": "12z",
+      "timestamp_utc": "2026-12-02T17:00:05+00:00",
+      "run_id": "2026-12-02T12Z-GFS",
+      "run_cycle": "12z GFS",
       "source": "live",
-      "ng_price": 3.506,
-      "ng_change_pct": 0.6,
+      "ng_price": 3.508,
+      "ng_change_pct": 0.66,
       "gfs": {
         "days_1_7_hdd": 87.76,
         "days_8_15_hdd": 119.28,
@@ -1350,7 +1395,16 @@
             "t": 47.3
           }
         }
-      }
+      },
+      "ng_price_at_run": 3.508,
+      "ng_price_time_utc": "2026-12-02T16:00:00+00:00",
+      "ng_market_at_run": "open",
+      "ng_price_after_2h": null,
+      "ng_reaction_2h_pct": null,
+      "ng_price_after_6h": null,
+      "ng_reaction_6h_abs": null,
+      "ng_reaction_6h_pct": null,
+      "ng_reaction_6h_hours": null
     }
   ]
 }

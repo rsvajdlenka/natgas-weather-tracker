@@ -278,11 +278,11 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <!-- View switch: Models Trend vs 14d NG=F -->
+            <!-- View switch: Models Trend vs Hourly NG=F + Model Releases -->
             <div class="seg-group" role="group" aria-label="Prepínač okna trendového grafu">
               <button id="trend-win-15d" class="seg-btn active" data-win="total_15d" type="button">Spolu 15d</button>
               <button id="trend-win-815" class="seg-btn" data-win="days_8_15" type="button">Dni 8–15</button>
-              <button id="trend-win-ng14" class="seg-btn" data-win="ng_14d" type="button">NG=F 14d</button>
+              <button id="trend-win-ng14" class="seg-btn" data-win="ng_14d" type="button">NG=F Hodinový + behy</button>
             </div>
           </div>
         </div>
@@ -464,7 +464,7 @@
       </div>
 
       <div class="overflow-x-auto">
-        <table class="w-full min-w-[840px] border-collapse text-left text-xs">
+        <table class="w-full min-w-[920px] border-collapse text-left text-xs">
           <thead>
             <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
               <th class="py-2.5 pr-3 font-semibold">Čas behu (UTC)</th>
@@ -477,12 +477,13 @@
               <th class="px-3 py-2.5 text-right font-semibold text-sky-300" title="Čistá zmena len na rovnakých kalendárnych dňoch (bez rolovania)">Delta (rovnaké dni)</th>
               <th class="px-3 py-2.5 text-right font-semibold" title="Zmena celkového 15-dňového súčtu vrátane posunu okna o deň">Delta 15d</th>
               <th class="px-3 py-2.5 font-semibold">Signál</th>
-              <th class="py-2.5 pl-3 text-right font-semibold">Cena NG=F</th>
+              <th class="px-3 py-2.5 text-right font-semibold" title="Hodinová cena NG=F v čase zverejnenia behu modelu">NG=F pri behu</th>
+              <th class="py-2.5 pl-3 text-right font-semibold text-amber-300" title="Zmena ceny NG=F po ~6 hodinách (príp. na najbližšom otvorení trhu po víkende)">Reakcia (+6h)</th>
             </tr>
           </thead>
           <tbody id="run-log-tbody" class="divide-y divide-slate-800/60 font-mono-num">
             <tr>
-              <td colspan="11" class="py-6 text-center font-sans text-slate-500">Načítavam históriu behov...</td>
+              <td colspan="12" class="py-6 text-center font-sans text-slate-500">Načítavam históriu behov...</td>
             </tr>
           </tbody>
         </table>
@@ -558,8 +559,8 @@
 
   <footer class="mt-8 border-t border-slate-800/70 py-5 text-center text-xs text-slate-500">
     <div class="mx-auto max-w-[1440px] px-4 sm:px-6">
-      Zdroje dát: Open-Meteo (GFS Seamless 16d, ECMWF IFS 0.25° 15d, ECMWF AIFS, ECMWF SEAS5) &amp; Yahoo Finance (`NG=F`).
-      Automatická aktualizácia každých 6 hodín cez GitHub Actions · Hostované na GitHub Pages.
+      Zdroje dát: Open-Meteo (GFS Seamless 16d, ECMWF IFS 0.25° 15d, ECMWF AIFS, ECMWF SEAS5) &amp; Yahoo Finance (hodinové a denné dáta NG=F).
+      Automatická aktualizácia po každom vydaní modelov (05:15, 07:15, 11:15, 17:15, 19:15, 23:15 UTC) cez GitHub Actions · GitHub Pages.
     </div>
   </footer>
 
