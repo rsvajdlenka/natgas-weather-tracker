@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-02T16:12:14+00:00",
+  "generated_at_utc": "2026-12-02T16:13:02+00:00",
   "run_id": "2026-12-02T12Z",
   "run_cycle": "12z",
   "season_mode": "heating",
@@ -11,10 +11,10 @@
     "ticker": "NG=F",
     "name": "Henry Hub Natural Gas Futures",
     "unit": "$/MMBtu",
-    "price": 3.503,
+    "price": 3.505,
     "prev_close": 3.485,
-    "change_abs": 0.018,
-    "change_pct": 0.52,
+    "change_abs": 0.02,
+    "change_pct": 0.57,
     "day_low": 3.46,
     "day_high": 3.553,
     "market_open": true,
@@ -130,8 +130,8 @@
         "open": 3.516,
         "high": 3.553,
         "low": 3.46,
-        "close": 3.502,
-        "volume": 75613
+        "close": 3.505,
+        "volume": 75802
       }
     ]
   },
