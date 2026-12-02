@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-02T16:07:03+00:00",
+  "generated_at_utc": "2026-12-02T16:12:14+00:00",
   "run_id": "2026-12-02T12Z",
   "run_cycle": "12z",
   "season_mode": "heating",
@@ -11,15 +11,15 @@
     "ticker": "NG=F",
     "name": "Henry Hub Natural Gas Futures",
     "unit": "$/MMBtu",
-    "price": 3.502,
+    "price": 3.503,
     "prev_close": 3.485,
-    "change_abs": 0.017,
-    "change_pct": 0.49,
+    "change_abs": 0.018,
+    "change_pct": 0.52,
     "day_low": 3.46,
     "day_high": 3.553,
     "market_open": true,
     "market_status": "Market Open",
-    "quote_time_utc": "2026-12-02T15:45:00+00:00",
+    "quote_time_utc": "2026-12-02T16:00:00+00:00",
     "history_14d": [
       {
         "date": "2026-11-12",
@@ -130,8 +130,8 @@
         "open": 3.516,
         "high": 3.553,
         "low": 3.46,
-        "close": 3.501,
-        "volume": 74566
+        "close": 3.502,
+        "volume": 75613
       }
     ]
   },
@@ -307,7 +307,7 @@
           "available": true,
           "ref_timestamp_utc": "2026-12-01T12:00:00+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 28.1,
+          "hours_ago": 28.2,
           "days_1_7_hdd": -0.33,
           "days_8_15_hdd": -5.72,
           "total_15d_hdd": -6.05,
@@ -324,7 +324,7 @@
           "available": true,
           "ref_timestamp_utc": "2026-12-01T12:00:00+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 28.1,
+          "hours_ago": 28.2,
           "days_1_7_hdd": -0.33,
           "days_8_15_hdd": -5.72,
           "total_15d_hdd": -6.05,
@@ -501,7 +501,7 @@
           "available": true,
           "ref_timestamp_utc": "2026-12-01T12:00:00+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 28.1,
+          "hours_ago": 28.2,
           "days_1_7_hdd": 4.05,
           "days_8_15_hdd": -3.09,
           "total_15d_hdd": 0.96,
@@ -518,7 +518,7 @@
           "available": true,
           "ref_timestamp_utc": "2026-12-01T12:00:00+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 28.1,
+          "hours_ago": 28.2,
           "days_1_7_hdd": 4.05,
           "days_8_15_hdd": -3.09,
           "total_15d_hdd": 0.96,

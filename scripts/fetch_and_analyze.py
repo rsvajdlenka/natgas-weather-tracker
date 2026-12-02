@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import shutil
+import socket
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -24,7 +25,12 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import requests
+import urllib3.util.connection as urllib3_cn
 import yfinance as yf
+
+# GitHub Actions (Azure) runners frequently hit IPv6 PMTU blackholing against
+# Open-Meteo's Hetzner endpoints; forcing IPv4 eliminates 35s read timeouts.
+urllib3_cn.allowed_gai_family = lambda: socket.AF_INET
 
 logging.basicConfig(
     level=logging.INFO,
@@ -140,7 +146,13 @@ def build_normalized_nodes() -> list[dict[str, Any]]:
 
 def create_http_session() -> requests.Session:
     session = requests.Session()
-    session.headers.update({"User-Agent": "natgas-weather-tracker/1.0 (+github-actions)"})
+    session.headers.update(
+        {
+            "User-Agent": "natgas-weather-tracker/1.0 (+github-actions)",
+            "Accept": "application/json",
+            "Connection": "close",
+        }
+    )
     return session
 
 
@@ -148,7 +160,7 @@ def http_get_json(
     session: requests.Session,
     url: str,
     params: dict[str, Any],
-    timeout: int = 35,
+    timeout: int | tuple[int, int] = (15, 45),
     retries: int = 3,
 ) -> Any:
     """GET JSON with polite backoff on transient network/5xx errors (no retry on 429/400)."""
@@ -189,23 +201,37 @@ def fetch_open_meteo_batch(
     model_id: str,
     forecast_days: int,
 ) -> list[dict[str, Any]]:
-    """Fetch daily Tmax/Tmin (°F) for all 50 US nodes in a single batch API call."""
-    lats = ",".join(f"{n['lat']:.4f}" for n in nodes)
-    lons = ",".join(f"{n['lon']:.4f}" for n in nodes)
-    params = {
-        "latitude": lats,
-        "longitude": lons,
-        "daily": "temperature_2m_max,temperature_2m_min",
-        "temperature_unit": "fahrenheit",
-        "models": model_id,
-        "forecast_days": forecast_days,
-        "timezone": "UTC",
-    }
+    """Fetch daily Tmax/Tmin (°F) for all 50 US nodes in a single batch API call (with chunked fallback)."""
+    def _fetch_slice(sub_nodes: list[dict[str, Any]], retries: int) -> list[dict[str, Any]]:
+        lats = ",".join(f"{n['lat']:.4f}" for n in sub_nodes)
+        lons = ",".join(f"{n['lon']:.4f}" for n in sub_nodes)
+        params = {
+            "latitude": lats,
+            "longitude": lons,
+            "daily": "temperature_2m_max,temperature_2m_min",
+            "temperature_unit": "fahrenheit",
+            "models": model_id,
+            "forecast_days": forecast_days,
+            "timezone": "UTC",
+        }
+        data = http_get_json(session, OPEN_METEO_FORECAST_URL, params, timeout=(15, 45), retries=retries)
+        if isinstance(data, dict) and len(sub_nodes) == 1:
+            return [data]
+        if not isinstance(data, list) or len(data) != len(sub_nodes):
+            raise RuntimeError(f"Unexpected batch response length for {model_id}: {type(data)}")
+        return data
+
     logger.info("Fetching %s (%d days) for %d US nodes in 1 batch call...", model_id, forecast_days, len(nodes))
-    data = http_get_json(session, OPEN_METEO_FORECAST_URL, params)
-    if not isinstance(data, list) or len(data) != len(nodes):
-        raise RuntimeError(f"Unexpected batch response length for {model_id}: {type(data)}")
-    return data
+    try:
+        return _fetch_slice(nodes, retries=2)
+    except Exception as exc:
+        if len(nodes) <= 25:
+            raise
+        logger.warning("Single 50-node batch failed for %s (%s); retrying in two 25-node batches...", model_id, exc)
+        mid = len(nodes) // 2
+        part1 = _fetch_slice(nodes[:mid], retries=2)
+        part2 = _fetch_slice(nodes[mid:], retries=2)
+        return part1 + part2
 
 
 def analyze_model_batch(
