@@ -2,10 +2,11 @@ name: Update US Weather & Natural Gas Data
 
 on:
   schedule:
-    # Runs right after each major GFS (00z/06z/12z/18z) & ECMWF (00z/12z) release:
-    # 05:15 UTC (GFS 00z), 07:15 UTC (ECMWF 00z), 11:15 UTC (GFS 06z),
-    # 17:15 UTC (GFS 12z), 19:15 UTC (ECMWF 12z), 23:15 UTC (GFS 18z / Globex open)
-    - cron: '15 5,7,11,17,19,23 * * *'
+    # Runs right after each major GFS (00z/06z/12z/18z) & ECMWF (00z/12z) release
+    # Uses off-peak minute (:23) to avoid GitHub Actions quarter-hour scheduler drops:
+    # 05:23 UTC (GFS 00z), 07:23 UTC (ECMWF 00z), 11:23 UTC (GFS 06z),
+    # 17:23 UTC (GFS 12z), 19:23 UTC (ECMWF 12z), 23:23 UTC (GFS 18z / Globex open)
+    - cron: '23 5,7,11,17,19,23 * * *'
   workflow_dispatch:
 
 permissions:
