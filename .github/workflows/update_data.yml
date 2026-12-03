@@ -6,7 +6,7 @@ on:
     # Uses off-peak minute (:23) to avoid GitHub Actions quarter-hour scheduler drops:
     # 05:23 UTC (GFS 00z), 07:23 UTC (ECMWF 00z), 11:23 UTC (GFS 06z),
     # 17:23 UTC (GFS 12z), 19:23 UTC (ECMWF 12z), 23:23 UTC (GFS 18z / Globex open)
-    - cron: '23 5,7,11,17,19,23 * * *'
+    - cron: '23 5,7,9,11,13,15,17,19,21,23 * * *'
   workflow_dispatch:
 
 permissions:
