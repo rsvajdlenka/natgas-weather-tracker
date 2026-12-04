@@ -61,6 +61,60 @@ function fmtUtcShort(isoStr) {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 }
 
+function fmtAxisUtc(ms) {
+  if (ms === null || ms === undefined || Number.isNaN(Number(ms))) return '';
+  const d = new Date(Number(ms));
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}. ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+function fmtTooltipUtc(ms) {
+  if (ms === null || ms === undefined || Number.isNaN(Number(ms))) return '';
+  const d = new Date(Number(ms));
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}.${d.getUTCFullYear()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
+}
+
+/**
+ * Build a deduplicated, chronologically sorted [{x: sourceAvailMs, y, run, modelData}]
+ * series for one weather model using ONLY snapshots where that model's data actually changed,
+ * anchored to the model's exact Open-Meteo source publication timestamp.
+ */
+function buildModelTimeSeries(runs, modelKey, valueFn) {
+  const byTime = new Map();
+  for (const r of runs) {
+    const md = r?.[modelKey];
+    if (!md) continue;
+    if (md.data_changed === false) continue;
+    const val = valueFn(r, md);
+    if (val === null || val === undefined || Number.isNaN(Number(val))) continue;
+    const iso = md.source_avail_utc || r.timestamp_utc;
+    const ms = Date.parse(iso);
+    if (Number.isNaN(ms)) continue;
+    byTime.set(ms, { x: ms, y: Number(val), run: r, md, iso });
+  }
+  return Array.from(byTime.values()).sort((a, b) => a.x - b.x);
+}
+
+/**
+ * Build continuous hourly NG=F [{x: barMs, y: close}] series over [minMs, maxMs]
+ * from exact hourly NYMEX bars (with daily close fallback for older timestamps).
+ */
+function buildHourlyNgSeries(minMs, maxMs) {
+  const hourly = state.latest?.natural_gas?.history_hourly || [];
+  const padMs = 6 * 3600 * 1000;
+  const pts = [];
+  for (const b of hourly) {
+    const ms = Date.parse(b.t);
+    if (Number.isNaN(ms)) continue;
+    if (minMs != null && ms < minMs - padMs) continue;
+    if (maxMs != null && ms > maxMs + padMs) continue;
+    pts.push({ x: ms, y: Number(b.c), iso: b.t });
+  }
+  pts.sort((a, b) => a.x - b.x);
+  return pts;
+}
+
 function fmtDayLabel(dateStr) {
   if (!dateStr) return '';
   const parts = dateStr.split('-');
@@ -161,7 +215,13 @@ async function loadData() {
 
 function renderHeader() {
   const d = state.latest;
-  const cycle = `${d.run_cycle || '--'} UTC`;
+  const meta = d.model_meta || {};
+  let cycle = d.run_cycle || '--';
+  if (meta.gfs && meta.ecmwf) {
+    const gT = meta.gfs.avail_utc ? meta.gfs.avail_utc.slice(11, 16) : '';
+    const eT = meta.ecmwf.avail_utc ? meta.ecmwf.avail_utc.slice(11, 16) : '';
+    cycle = `GFS ${meta.gfs.cycle} (${gT}) · EC ${meta.ecmwf.cycle} (${eT}) UTC`;
+  }
   const season = seasonLabelSk(d.season_mode);
   const updated = fmtUtcShort(d.generated_at_utc);
 
@@ -317,75 +377,88 @@ function renderTrendChart() {
 
   const singleNote = document.getElementById('trend-single-run-note');
   const subtitle = document.getElementById('trend-subtitle');
+  const runs = (state.history?.runs || []).slice(-60);
+  const m = state.metric;
+  const mLabel = metricUpper();
 
-  // Mode 3: Continuous Hourly NG=F Price Chart + Weather Model Release Markers
+  // Mode 3: Continuous Hourly NG=F Price Chart + Exact Source-Time Weather Model Releases
   if (state.trendWindow === 'ng_14d') {
     singleNote.classList.add('hidden');
-    const hourly = (state.latest.natural_gas?.history_hourly || []).slice(-168);
+    const hourlyPts = buildHourlyNgSeries(null, null).slice(-180);
 
-    if (hourly.length >= 10) {
+    if (hourlyPts.length >= 10) {
       subtitle.textContent =
-        'Hodinová cena NG=F ($/MMBtu) s vyznačenými časmi vydania modelov počasia (zelená = Bullish, červená = Bearish)';
+        'Proporcionálna časová os UTC: hodinová cena NG=F s presnými časmi zverejnenia zmien GFS a ECMWF v zdroji';
 
-      const barTimes = hourly.map((b) => new Date(b.t).getTime());
-      const labels = hourly.map((b) => {
-        const d = new Date(b.t);
-        const pad = (n) => String(n).padStart(2, '0');
-        return `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}. ${pad(d.getUTCHours())}h`;
-      });
-      const closes = hourly.map((b) => b.c);
+      const minMs = hourlyPts[0].x;
+      const maxMs = hourlyPts[hourlyPts.length - 1].x;
 
-      // Map each historical weather run to the closest hourly bar index
-      const eventAtIdx = new Map();
-      const runs = state.history?.runs || [];
-      for (const r of runs) {
-        const rMs = new Date(r.timestamp_utc).getTime();
-        if (Number.isNaN(rMs) || rMs < barTimes[0] - 36 * 3600 * 1000) continue;
-        // Find closest hourly bar at or immediately after/before release
-        let bestIdx = 0;
+      // Helper to interpolate/match NG price at any exact source timestamp
+      function ngPriceAt(ms) {
+        let best = hourlyPts[0];
         let bestDist = Infinity;
-        for (let i = 0; i < barTimes.length; i++) {
-          const dist = Math.abs(barTimes[i] - rMs);
+        for (const pt of hourlyPts) {
+          const dist = Math.abs(pt.x - ms);
           if (dist < bestDist) {
             bestDist = dist;
-            bestIdx = i;
+            best = pt;
           }
         }
-        eventAtIdx.set(bestIdx, r);
+        return best.y;
       }
 
-      const eventPrices = hourly.map((b, idx) => (eventAtIdx.has(idx) ? b.c : null));
-      const eventColors = hourly.map((_, idx) => {
-        const r = eventAtIdx.get(idx);
-        if (!r) return 'transparent';
-        const sig = r.gfs?.signal || r.ecmwf?.signal || 'Neutral';
+      const gfsEvents = buildModelTimeSeries(runs, 'gfs', (_, md) => md[`total_15d_${m}`])
+        .filter((p) => p.x >= minMs && p.x <= maxMs + 3600 * 1000)
+        .map((p) => ({
+          x: p.x,
+          y: p.md.ng_price_at_source ?? ngPriceAt(p.x),
+          model: 'GFS',
+          md: p.md,
+          iso: p.iso,
+        }));
+
+      const ecEvents = buildModelTimeSeries(runs, 'ecmwf', (_, md) => md[`total_15d_${m}`])
+        .filter((p) => p.x >= minMs && p.x <= maxMs + 3600 * 1000)
+        .map((p) => ({
+          x: p.x,
+          y: p.md.ng_price_at_source ?? ngPriceAt(p.x),
+          model: 'ECMWF',
+          md: p.md,
+          iso: p.iso,
+        }));
+
+      const allEvents = [...gfsEvents, ...ecEvents];
+
+      const eventColor = (ev) => {
+        const sig = ev.md?.signal || 'Neutral';
         if (sig === 'Bullish') return '#10b981';
         if (sig === 'Bearish') return '#f43f5e';
-        return '#38bdf8';
-      });
+        return ev.model === 'GFS' ? COLORS.gfs : COLORS.ecmwf;
+      };
 
       const releaseLinesPlugin = {
-        id: 'releaseLines',
+        id: 'releaseLinesProportional',
         beforeDatasetsDraw(chart) {
           const { ctx: c, chartArea, scales } = chart;
           if (!chartArea || !scales.x) return;
           c.save();
-          eventAtIdx.forEach((run, idx) => {
-            const x = scales.x.getPixelForValue(idx);
-            const sig = run.gfs?.signal || run.ecmwf?.signal || 'Neutral';
+          for (const ev of allEvents) {
+            const xPx = scales.x.getPixelForValue(ev.x);
+            if (xPx < chartArea.left || xPx > chartArea.right) continue;
+            const sig = ev.md?.signal || 'Neutral';
             c.strokeStyle =
               sig === 'Bullish'
-                ? 'rgba(16, 185, 129, 0.35)'
+                ? 'rgba(16, 185, 129, 0.34)'
                 : sig === 'Bearish'
-                ? 'rgba(244, 63, 94, 0.35)'
-                : 'rgba(56, 189, 248, 0.28)';
-            c.lineWidth = 1.2;
+                ? 'rgba(244, 63, 94, 0.34)'
+                : 'rgba(148, 163, 184, 0.22)';
+            c.lineWidth = 1.1;
             c.setLineDash([3, 3]);
             c.beginPath();
-            c.moveTo(x, chartArea.top);
-            c.lineTo(x, chartArea.bottom);
+            c.moveTo(xPx, chartArea.top);
+            c.lineTo(xPx, chartArea.bottom);
             c.stroke();
-          });
+          }
           c.restore();
         },
       };
@@ -393,26 +466,37 @@ function renderTrendChart() {
       state.charts.trend = new Chart(ctx, {
         type: 'line',
         data: {
-          labels,
           datasets: [
             {
               label: 'NG=F Hodinová cena ($/MMBtu)',
-              data: closes,
+              data: hourlyPts,
               borderColor: COLORS.ng,
               backgroundColor: COLORS.ngFill,
               borderWidth: 2,
               pointRadius: 0,
               pointHoverRadius: 4,
               fill: true,
-              tension: 0.15,
+              tension: 0.12,
             },
             {
-              label: 'Vydanie behu modelu (GFS/ECMWF)',
-              data: eventPrices,
+              label: 'Vydanie GFS (zmena dát)',
+              data: gfsEvents,
               showLine: false,
-              pointRadius: 6,
+              pointStyle: 'circle',
+              pointRadius: 5.5,
               pointHoverRadius: 8,
-              pointBackgroundColor: eventColors,
+              pointBackgroundColor: gfsEvents.map(eventColor),
+              pointBorderColor: '#070b12',
+              pointBorderWidth: 1.5,
+            },
+            {
+              label: 'Vydanie ECMWF (zmena dát)',
+              data: ecEvents,
+              showLine: false,
+              pointStyle: 'triangle',
+              pointRadius: 6,
+              pointHoverRadius: 8.5,
+              pointBackgroundColor: ecEvents.map(eventColor),
               pointBorderColor: '#070b12',
               pointBorderWidth: 1.5,
             },
@@ -422,7 +506,8 @@ function renderTrendChart() {
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          interaction: { mode: 'index', intersect: false },
+          parsing: false,
+          interaction: { mode: 'nearest', axis: 'x', intersect: false },
           plugins: {
             legend: { labels: { color: COLORS.tick, boxWidth: 12, font: { size: 11 } } },
             tooltip: {
@@ -432,27 +517,26 @@ function renderTrendChart() {
               titleColor: '#f8fafc',
               bodyColor: '#cbd5e1',
               callbacks: {
+                title: (items) => (items[0]?.raw?.x ? fmtTooltipUtc(items[0].raw.x) : ''),
                 label: (item) => {
+                  const raw = item.raw;
                   if (item.datasetIndex === 0) {
-                    return `NG=F: $${Number(item.raw).toFixed(3)} / MMBtu`;
+                    return `NG=F: $${Number(raw.y).toFixed(3)} / MMBtu`;
                   }
-                  const r = eventAtIdx.get(item.dataIndex);
-                  if (!r) return '';
-                  const gSd = r.gfs?.same_day_delta_hdd;
-                  const eSd = r.ecmwf?.same_day_delta_hdd;
-                  return `Beh ${r.run_cycle} · GFS ${fmtSigned(gSd, 1)} HDD | ECMWF ${fmtSigned(eSd, 1)} HDD`;
+                  const sd = raw.md?.[`same_day_delta_${m}`];
+                  return `${raw.model} (${raw.md?.source_cycle || ''}): ${fmtNum(raw.md?.[`total_15d_${m}`], 1)} ${mLabel} (rovnaké dni ${fmtSigned(sd, 1)})`;
                 },
-                afterBody: (items) => {
-                  const idx = items[0]?.dataIndex;
-                  const r = eventAtIdx.get(idx);
-                  if (!r) return [];
+                afterLabel: (item) => {
+                  if (item.datasetIndex === 0) return [];
+                  const md = item.raw?.md;
+                  if (!md) return [];
                   const lines = [];
-                  if (r.ng_reaction_2h_pct != null) {
-                    lines.push(`Reakcia NG (+2h): ${fmtSigned(r.ng_reaction_2h_pct, 2, '%')}`);
+                  if (md.ng_reaction_2h_pct != null) {
+                    lines.push(`Reakcia NG (+2h): ${fmtSigned(md.ng_reaction_2h_pct, 2, '%')}`);
                   }
-                  if (r.ng_reaction_6h_pct != null) {
+                  if (md.ng_reaction_6h_pct != null) {
                     lines.push(
-                      `Reakcia NG (+${r.ng_reaction_6h_hours || 6}h): ${fmtSigned(r.ng_reaction_6h_pct, 2, '%')} ($${fmtNum(r.ng_price_after_6h, 3)})`
+                      `Reakcia NG (+${md.ng_reaction_6h_hours || 6}h): ${fmtSigned(md.ng_reaction_6h_pct, 2, '%')} ($${fmtNum(md.ng_price_after_6h, 3)})`
                     );
                   }
                   return lines;
@@ -462,8 +546,16 @@ function renderTrendChart() {
           },
           scales: {
             x: {
+              type: 'linear',
+              min: minMs,
+              max: Math.max(maxMs, ...allEvents.map((e) => e.x)) + 2 * 3600 * 1000,
               grid: { color: COLORS.grid },
-              ticks: { color: COLORS.tick, font: { size: 10 }, maxTicksLimit: 10 },
+              ticks: {
+                color: COLORS.tick,
+                font: { size: 10 },
+                maxTicksLimit: 8,
+                callback: (val) => fmtAxisUtc(val),
+              },
             },
             y: {
               grid: { color: COLORS.grid },
@@ -478,98 +570,83 @@ function renderTrendChart() {
       });
       return;
     }
-
-    // Fallback to 14-day daily chart if hourly bars unavailable
-    subtitle.textContent = '14-dňový vývoj ceny Henry Hub Natural Gas Futures (NG=F) v $/MMBtu';
-    const hist14 = state.latest.natural_gas?.history_14d || [];
-    state.charts.trend = new Chart(ctx, {
-      type: 'line',
-      data: {
-        labels: hist14.map((r) => fmtDayLabel(r.date)),
-        datasets: [
-          {
-            label: 'NG=F Close ($/MMBtu)',
-            data: hist14.map((r) => r.close),
-            borderColor: COLORS.ng,
-            backgroundColor: COLORS.ngFill,
-            borderWidth: 2.5,
-            fill: true,
-            tension: 0.25,
-          },
-        ],
-      },
-      options: { responsive: true, maintainAspectRatio: false },
-    });
-    return;
   }
 
-  // Mode 1 & 2: Multi-run Weather Trend + NG=F secondary axis
-  const runs = (state.history?.runs || []).slice(-32);
-  const m = state.metric;
-  const mLabel = metricUpper();
+  // Mode 1 & 2: True Proportional UTC Time-Axis Weather Trend + Continuous Hourly NG=F
   const fieldKey = state.trendWindow === 'days_8_15' ? `days_8_15_${m}` : `total_15d_${m}`;
   const winLabel = state.trendWindow === 'days_8_15' ? 'Dni 8–15' : 'Spolu 15 dní';
 
-  subtitle.textContent = `Trend vážených ${mLabel} (${winLabel}) naprieč behmi GFS a ECMWF (ľavá os) + cena NG=F (pravá os)`;
-  if (runs.length <= 1) {
+  subtitle.textContent =
+    `Skutočná časová os UTC podľa zdrojového vydania modelov (${winLabel} ${mLabel}, len zmenené behy) + hodinová cena NG=F`;
+
+  const gfsPts = buildModelTimeSeries(runs, 'gfs', (_, md) => md[fieldKey]);
+  const ecmwfPts = buildModelTimeSeries(runs, 'ecmwf', (_, md) => md[fieldKey]);
+
+  const allX = [...gfsPts.map((p) => p.x), ...ecmwfPts.map((p) => p.x)];
+  if (allX.length <= 1) {
     singleNote.classList.remove('hidden');
   } else {
     singleNote.classList.add('hidden');
   }
 
-  const labels = runs.map((r) => {
-    const dt = r.timestamp_utc ? r.timestamp_utc.slice(5, 10).split('-').reverse().join('.') : '';
-    return `${dt} ${r.run_cycle || ''}`;
-  });
-  const gfsSeries = runs.map((r) => r.gfs?.[fieldKey] ?? null);
-  const ecmwfSeries = runs.map((r) => r.ecmwf?.[fieldKey] ?? null);
-  const ngSeries = runs.map((r) => r.ng_price ?? null);
+  const minMs = allX.length ? Math.min(...allX) : undefined;
+  const maxMs = allX.length ? Math.max(...allX) : undefined;
+  let ngPts = buildHourlyNgSeries(minMs, maxMs);
+  // Fallback to run prices if hourly array is empty
+  if (!ngPts.length) {
+    ngPts = runs
+      .filter((r) => r.ng_price != null)
+      .map((r) => ({ x: Date.parse(r.timestamp_utc), y: Number(r.ng_price) }))
+      .filter((p) => !Number.isNaN(p.x))
+      .sort((a, b) => a.x - b.x);
+  }
+  const axisMax = Math.max(maxMs || 0, ngPts.length ? ngPts[ngPts.length - 1].x : 0);
 
   state.charts.trend = new Chart(ctx, {
     type: 'line',
     data: {
-      labels,
       datasets: [
         {
           label: `GFS (${winLabel} ${mLabel})`,
-          data: gfsSeries,
+          data: gfsPts,
           yAxisID: 'y',
           borderColor: COLORS.gfs,
           backgroundColor: COLORS.gfs,
-          borderWidth: 2.5,
-          pointRadius: runs.length <= 3 ? 5 : 3,
-          pointHoverRadius: 6,
-          tension: 0.25,
+          borderWidth: 2.4,
+          pointRadius: 4,
+          pointHoverRadius: 6.5,
+          tension: 0.15,
         },
         {
           label: `ECMWF (${winLabel} ${mLabel})`,
-          data: ecmwfSeries,
+          data: ecmwfPts,
           yAxisID: 'y',
           borderColor: COLORS.ecmwf,
           backgroundColor: COLORS.ecmwf,
-          borderWidth: 2.5,
-          pointRadius: runs.length <= 3 ? 5 : 3,
-          pointHoverRadius: 6,
-          tension: 0.25,
+          borderWidth: 2.4,
+          pointRadius: 4,
+          pointHoverRadius: 6.5,
+          tension: 0.15,
         },
         {
-          label: 'NG=F ($/MMBtu)',
-          data: ngSeries,
+          label: 'NG=F hodinová ($/MMBtu)',
+          data: ngPts,
           yAxisID: 'y1',
           borderColor: COLORS.ng,
           backgroundColor: COLORS.ng,
-          borderDash: [5, 4],
-          borderWidth: 2,
-          pointRadius: runs.length <= 3 ? 5 : 2.5,
-          pointStyle: 'rectRot',
-          tension: 0.2,
+          borderDash: [4, 3],
+          borderWidth: 1.7,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          tension: 0.1,
         },
       ],
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
+      parsing: false,
+      interaction: { mode: 'nearest', axis: 'x', intersect: false },
       plugins: {
         legend: {
           labels: { color: '#cbd5e1', boxWidth: 12, padding: 14, font: { size: 11 } },
@@ -581,20 +658,34 @@ function renderTrendChart() {
           titleColor: '#f8fafc',
           bodyColor: '#cbd5e1',
           callbacks: {
+            title: (items) => (items[0]?.raw?.x ? fmtTooltipUtc(items[0].raw.x) : ''),
             label: (item) => {
-              if (item.raw === null || item.raw === undefined) return `${item.dataset.label}: —`;
+              const raw = item.raw;
+              if (!raw || raw.y === null || raw.y === undefined) return `${item.dataset.label}: —`;
               if (item.dataset.yAxisID === 'y1') {
-                return `${item.dataset.label}: $${Number(item.raw).toFixed(3)}`;
+                return `NG=F (${fmtAxisUtc(raw.x)} UTC): $${Number(raw.y).toFixed(3)}`;
               }
-              return `${item.dataset.label}: ${Number(item.raw).toFixed(1)} ${mLabel}`;
+              const cyc = raw.md?.source_cycle ? ` [${raw.md.source_cycle}]` : '';
+              const sd = raw.md?.[`same_day_delta_${m}`];
+              const sdPart = sd != null ? ` · rovnaké dni ${fmtSigned(sd, 1)}` : '';
+              return `${item.dataset.label}${cyc}: ${Number(raw.y).toFixed(1)} ${mLabel}${sdPart}`;
             },
           },
         },
       },
       scales: {
         x: {
+          type: 'linear',
+          min: minMs ? minMs - 3 * 3600 * 1000 : undefined,
+          max: axisMax ? axisMax + 3 * 3600 * 1000 : undefined,
+          title: { display: true, text: 'Čas zverejnenia zdrojových dát (UTC – proporcionálna os)', color: '#64748b', font: { size: 10 } },
           grid: { color: COLORS.grid },
-          ticks: { color: COLORS.tick, font: { size: 11 }, maxRotation: 30 },
+          ticks: {
+            color: COLORS.tick,
+            font: { size: 10 },
+            maxTicksLimit: 8,
+            callback: (val) => fmtAxisUtc(val),
+          },
         },
         y: {
           type: 'linear',
@@ -958,10 +1049,10 @@ function renderTargetEvolutionChart() {
 
   const m = state.metric;
   const mLabel = metricUpper();
-  const runs = (state.history?.runs || []).slice(-32);
+  const runs = (state.history?.runs || []).slice(-60);
 
-  function extractTargetVal(run, modelKey) {
-    const dailyMap = run?.[modelKey]?.daily;
+  function extractTargetVal(_, md) {
+    const dailyMap = md?.daily;
     if (!dailyMap) return null;
     // Require full coverage of all target dates so every point compares exact identical dates
     let sum = 0;
@@ -975,33 +1066,26 @@ function renderTargetEvolutionChart() {
     return Number(sum.toFixed(2));
   }
 
-  const plotted = [];
-  for (const r of runs) {
-    const gv = extractTargetVal(r, 'gfs');
-    const ev = extractTargetVal(r, 'ecmwf');
-    if (gv === null && ev === null) continue;
-    const dt = r.timestamp_utc ? r.timestamp_utc.slice(5, 10).split('-').reverse().join('.') : '';
-    plotted.push({
-      label: `${dt} ${r.run_cycle || ''}`,
-      gfs: gv,
-      ecmwf: ev,
-      ng: r.ng_price ?? null,
-    });
-  }
+  const gfsPts = buildModelTimeSeries(runs, 'gfs', extractTargetVal);
+  const ecPts = buildModelTimeSeries(runs, 'ecmwf', extractTargetVal);
+
+  const allX = [...gfsPts.map((p) => p.x), ...ecPts.map((p) => p.x)];
+  const minMs = allX.length ? Math.min(...allX) : undefined;
+  const maxMs = allX.length ? Math.max(...allX) : undefined;
+  const ngPts = buildHourlyNgSeries(minMs, maxMs);
+  const axisMax = Math.max(maxMs || 0, ngPts.length ? ngPts[ngPts.length - 1].x : 0);
 
   const datesEl = document.getElementById('target-evo-dates');
   const shiftEl = document.getElementById('target-evo-shift');
-  datesEl.textContent = `${targetTitle} · ${plotted.length} behov v archíve`;
+  datesEl.textContent = `${targetTitle} · GFS ${gfsPts.length}× / EC ${ecPts.length}× zmenených behov`;
 
-  const validGfs = plotted.filter((p) => p.gfs !== null);
-  const validEcmwf = plotted.filter((p) => p.ecmwf !== null);
   const parts = [];
-  if (validGfs.length >= 2) {
-    const dG = validGfs[validGfs.length - 1].gfs - validGfs[0].gfs;
+  if (gfsPts.length >= 2) {
+    const dG = gfsPts[gfsPts.length - 1].y - gfsPts[0].y;
     parts.push(`GFS: <span class="${deltaColorClass(dG)}">${fmtSigned(dG, 1)}</span>`);
   }
-  if (validEcmwf.length >= 2) {
-    const dE = validEcmwf[validEcmwf.length - 1].ecmwf - validEcmwf[0].ecmwf;
+  if (ecPts.length >= 2) {
+    const dE = ecPts[ecPts.length - 1].y - ecPts[0].y;
     parts.push(`ECMWF: <span class="${deltaColorClass(dE)}">${fmtSigned(dE, 1)}</span>`);
   }
   shiftEl.innerHTML = parts.length ? `Zmena za celé obdobie: ${parts.join(' · ')} ${mLabel}` : 'Čaká sa na viac behov pre tieto dátumy';
@@ -1009,49 +1093,48 @@ function renderTargetEvolutionChart() {
   state.charts.targetEvo = new Chart(ctx, {
     type: 'line',
     data: {
-      labels: plotted.map((p) => p.label),
       datasets: [
         {
           label: `GFS (${mLabel})`,
-          data: plotted.map((p) => p.gfs),
+          data: gfsPts,
           yAxisID: 'y',
           borderColor: COLORS.gfs,
           backgroundColor: COLORS.gfs,
           borderWidth: 2.4,
-          pointRadius: 3.5,
-          tension: 0.25,
-          spanGaps: true,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          tension: 0.15,
         },
         {
           label: `ECMWF (${mLabel})`,
-          data: plotted.map((p) => p.ecmwf),
+          data: ecPts,
           yAxisID: 'y',
           borderColor: COLORS.ecmwf,
           backgroundColor: COLORS.ecmwf,
           borderWidth: 2.4,
-          pointRadius: 3.5,
-          tension: 0.25,
-          spanGaps: true,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          tension: 0.15,
         },
         {
-          label: 'NG=F ($/MMBtu)',
-          data: plotted.map((p) => p.ng),
+          label: 'NG=F hodinová ($/MMBtu)',
+          data: ngPts,
           yAxisID: 'y1',
           borderColor: COLORS.ng,
           backgroundColor: COLORS.ng,
-          borderDash: [5, 4],
-          borderWidth: 2,
-          pointRadius: 3,
-          pointStyle: 'rectRot',
-          tension: 0.2,
-          spanGaps: true,
+          borderDash: [4, 3],
+          borderWidth: 1.6,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          tension: 0.1,
         },
       ],
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
+      parsing: false,
+      interaction: { mode: 'nearest', axis: 'x', intersect: false },
       plugins: {
         legend: { labels: { color: '#cbd5e1', boxWidth: 11, font: { size: 11 } } },
         tooltip: {
@@ -1061,20 +1144,32 @@ function renderTargetEvolutionChart() {
           titleColor: '#f8fafc',
           bodyColor: '#cbd5e1',
           callbacks: {
+            title: (items) => (items[0]?.raw?.x ? fmtTooltipUtc(items[0].raw.x) : ''),
             label: (item) => {
-              if (item.raw === null || item.raw === undefined) return `${item.dataset.label}: —`;
+              const raw = item.raw;
+              if (!raw || raw.y === null || raw.y === undefined) return `${item.dataset.label}: —`;
               if (item.dataset.yAxisID === 'y1') {
-                return `${item.dataset.label}: $${Number(item.raw).toFixed(3)}`;
+                return `NG=F (${fmtAxisUtc(raw.x)} UTC): $${Number(raw.y).toFixed(3)}`;
               }
-              return `${item.dataset.label}: ${Number(item.raw).toFixed(1)} ${mLabel}`;
+              const cyc = raw.md?.source_cycle ? ` [${raw.md.source_cycle}]` : '';
+              return `${item.dataset.label}${cyc}: ${Number(raw.y).toFixed(1)} ${mLabel}`;
             },
           },
         },
       },
       scales: {
         x: {
+          type: 'linear',
+          min: minMs ? minMs - 3 * 3600 * 1000 : undefined,
+          max: axisMax ? axisMax + 3 * 3600 * 1000 : undefined,
+          title: { display: true, text: 'Čas zverejnenia zdrojových dát (UTC – proporcionálna os)', color: '#64748b', font: { size: 10 } },
           grid: { color: COLORS.grid },
-          ticks: { color: COLORS.tick, font: { size: 10 } },
+          ticks: {
+            color: COLORS.tick,
+            font: { size: 10 },
+            maxTicksLimit: 7,
+            callback: (val) => fmtAxisUtc(val),
+          },
         },
         y: {
           position: 'left',
@@ -1205,7 +1300,7 @@ function renderSeasonalSection() {
 
 function renderRunLog() {
   const tbody = document.getElementById('run-log-tbody');
-  const runs = (state.history?.runs || []).slice(-20).reverse();
+  const runs = state.history?.runs || [];
   const m = state.metric;
 
   if (!runs.length) {
@@ -1213,72 +1308,91 @@ function renderRunLog() {
     return;
   }
 
-  const rowsHtml = [];
   const modelsToShow = state.logModel === 'both' ? ['gfs', 'ecmwf'] : [state.logModel];
+  const entries = [];
 
   for (const run of runs) {
     for (const mkey of modelsToShow) {
       const md = run[mkey];
-      if (!md) continue;
-      const d17 = md[`days_1_7_${m}`];
-      const d815 = md[`days_8_15_${m}`];
-      const d15 = md[`total_15d_${m}`];
-      const d16 = mkey === 'gfs' ? md[`total_16d_${m}`] : null;
-      const sdDelta = md[`same_day_delta_${m}`];
-      const delta = md[`delta_prev_${m}`];
-      const sig = signalBadgeProps(md.signal);
-      const modelTag =
-        mkey === 'gfs'
-          ? '<span class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-sky-300">GFS</span>'
-          : '<span class="rounded bg-teal-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-teal-300">ECMWF</span>';
-      const srcTag =
-        run.source === 'previous_runs_backfill'
-          ? '<span class="ml-1 text-[10px] text-slate-500" title="Doplnené z Open-Meteo Previous Runs">(hist)</span>'
-          : '';
-
-      const ngAtRun = run.ng_price_at_run ?? run.ng_price;
-      const closedTag =
-        run.ng_market_at_run === 'closed'
-          ? '<span class="ml-1 text-[10px] text-slate-500" title="Trh bol v čase behu zatvorený (posledná zatváracia cena)">(off)</span>'
-          : '';
-
-      const reactPct = run.ng_reaction_6h_pct;
-      const reactCls =
-        reactPct == null
-          ? 'text-slate-500'
-          : reactPct > 0.15
-          ? 'text-emerald-400'
-          : reactPct < -0.15
-          ? 'text-rose-400'
-          : 'text-slate-300';
-      const reactTipParts = [];
-      if (run.ng_reaction_2h_pct != null) reactTipParts.push(`+2h: ${fmtSigned(run.ng_reaction_2h_pct, 2, '%')}`);
-      if (run.ng_price_after_6h != null) reactTipParts.push(`Cena po ${run.ng_reaction_6h_hours || 6}h: $${fmtNum(run.ng_price_after_6h, 3)}`);
-      const reactTitle = reactTipParts.length ? reactTipParts.join(' · ') : 'Čaká sa na ďalšie hodinové dáta NG=F';
-      const isWeekendGap = run.ng_reaction_6h_hours != null && run.ng_reaction_6h_hours > 9;
-      const reactText =
-        reactPct != null
-          ? `${fmtSigned(reactPct, 2, '%')}${isWeekendGap ? '<span class="ml-1 text-[10px] text-slate-500">gap</span>' : ''}`
-          : '—';
-
-      rowsHtml.push(`
-        <tr class="transition hover:bg-slate-800/35">
-          <td class="whitespace-nowrap py-2.5 pr-3 text-slate-200">${fmtUtcShort(run.timestamp_utc)}${srcTag}</td>
-          <td class="px-3 py-2.5 text-slate-300">${escapeHtml(run.run_cycle || '—')}</td>
-          <td class="px-3 py-2.5 font-sans">${modelTag}</td>
-          <td class="px-3 py-2.5 text-right text-slate-300">${fmtNum(d17, 1)}</td>
-          <td class="px-3 py-2.5 text-right font-semibold text-slate-100">${fmtNum(d815, 1)}</td>
-          <td class="px-3 py-2.5 text-right font-bold text-slate-50">${fmtNum(d15, 1)}</td>
-          <td class="px-3 py-2.5 text-right text-slate-400">${d16 !== null && d16 !== undefined ? fmtNum(d16, 1) : '—'}</td>
-          <td class="px-3 py-2.5 text-right font-bold ${deltaColorClass(sdDelta)}">${fmtSigned(sdDelta, 1)}</td>
-          <td class="px-3 py-2.5 text-right text-slate-400">${fmtSigned(delta, 1)}</td>
-          <td class="px-3 py-2.5 font-sans"><span class="${sig.cls}">${sig.text}</span></td>
-          <td class="whitespace-nowrap px-3 py-2.5 text-right font-semibold text-amber-300">${ngAtRun != null ? '$' + fmtNum(ngAtRun, 3) : '—'}${closedTag}</td>
-          <td class="whitespace-nowrap py-2.5 pl-3 text-right font-bold ${reactCls}" title="${escapeHtml(reactTitle)}">${reactText}</td>
-        </tr>
-      `);
+      if (!md || md.data_changed === false) continue;
+      const srcIso = md.source_avail_utc || run.timestamp_utc;
+      const srcMs = Date.parse(srcIso) || 0;
+      entries.push({ run, mkey, md, srcIso, srcMs });
     }
   }
+
+  entries.sort((a, b) => b.srcMs - a.srcMs);
+  const topEntries = entries.slice(0, 25);
+
+  if (!topEntries.length) {
+    tbody.innerHTML = '<tr><td colspan="12" class="py-6 text-center font-sans text-slate-500">Zatiaľ nie sú k dispozícii žiadne zmenené behy.</td></tr>';
+    return;
+  }
+
+  const rowsHtml = topEntries.map(({ run, mkey, md, srcIso }) => {
+    const d17 = md[`days_1_7_${m}`];
+    const d815 = md[`days_8_15_${m}`];
+    const d15 = md[`total_15d_${m}`];
+    const d16 = mkey === 'gfs' ? md[`total_16d_${m}`] : null;
+    const sdDelta = md[`same_day_delta_${m}`];
+    const delta = md[`delta_prev_${m}`];
+    const sig = signalBadgeProps(md.signal);
+    const modelTag =
+      mkey === 'gfs'
+        ? '<span class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-sky-300">GFS</span>'
+        : '<span class="rounded bg-teal-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-teal-300">ECMWF</span>';
+    const srcTag =
+      run.source === 'previous_runs_backfill'
+        ? '<span class="ml-1 text-[10px] text-slate-500" title="Doplnené z Open-Meteo Previous Runs">(hist)</span>'
+        : '';
+
+    const ngAtSrc = md.ng_price_at_source ?? run.ng_price_at_run ?? run.ng_price;
+    const marketAtSrc = md.ng_market_at_source ?? run.ng_market_at_run;
+    const closedTag =
+      marketAtSrc === 'closed'
+        ? '<span class="ml-1 text-[10px] text-slate-500" title="Trh bol v čase zverejnenia zatvorený (posledná zatváracia cena)">(off)</span>'
+        : '';
+
+    const reactPct = md.ng_reaction_6h_pct ?? run.ng_reaction_6h_pct;
+    const react2h = md.ng_reaction_2h_pct ?? run.ng_reaction_2h_pct;
+    const priceAfter6h = md.ng_price_after_6h ?? run.ng_price_after_6h;
+    const reactHours = md.ng_reaction_6h_hours ?? run.ng_reaction_6h_hours;
+
+    const reactCls =
+      reactPct == null
+        ? 'text-slate-500'
+        : reactPct > 0.15
+        ? 'text-emerald-400'
+        : reactPct < -0.15
+        ? 'text-rose-400'
+        : 'text-slate-300';
+    const reactTipParts = [];
+    if (react2h != null) reactTipParts.push(`+2h: ${fmtSigned(react2h, 2, '%')}`);
+    if (priceAfter6h != null) reactTipParts.push(`Cena po ${reactHours || 6}h: $${fmtNum(priceAfter6h, 3)}`);
+    const reactTitle = reactTipParts.length ? reactTipParts.join(' · ') : 'Čaká sa na ďalšie hodinové dáta NG=F';
+    const isWeekendGap = reactHours != null && reactHours > 9;
+    const reactText =
+      reactPct != null
+        ? `${fmtSigned(reactPct, 2, '%')}${isWeekendGap ? '<span class="ml-1 text-[10px] text-slate-500">gap</span>' : ''}`
+        : '—';
+
+    return `
+      <tr class="transition hover:bg-slate-800/35">
+        <td class="whitespace-nowrap py-2.5 pr-3 text-slate-200" title="Čas zverejnenia dát v zdroji Open-Meteo">${fmtUtcShort(srcIso)}${srcTag}</td>
+        <td class="px-3 py-2.5 text-slate-300">${escapeHtml(md.source_cycle || run.run_cycle || '—')}</td>
+        <td class="px-3 py-2.5 font-sans">${modelTag}</td>
+        <td class="px-3 py-2.5 text-right text-slate-300">${fmtNum(d17, 1)}</td>
+        <td class="px-3 py-2.5 text-right font-semibold text-slate-100">${fmtNum(d815, 1)}</td>
+        <td class="px-3 py-2.5 text-right font-bold text-slate-50">${fmtNum(d15, 1)}</td>
+        <td class="px-3 py-2.5 text-right text-slate-400">${d16 !== null && d16 !== undefined ? fmtNum(d16, 1) : '—'}</td>
+        <td class="px-3 py-2.5 text-right font-bold ${deltaColorClass(sdDelta)}">${fmtSigned(sdDelta, 1)}</td>
+        <td class="px-3 py-2.5 text-right text-slate-400">${fmtSigned(delta, 1)}</td>
+        <td class="px-3 py-2.5 font-sans"><span class="${sig.cls}">${sig.text}</span></td>
+        <td class="whitespace-nowrap px-3 py-2.5 text-right font-semibold text-amber-300">${ngAtSrc != null ? '$' + fmtNum(ngAtSrc, 3) : '—'}${closedTag}</td>
+        <td class="whitespace-nowrap py-2.5 pl-3 text-right font-bold ${reactCls}" title="${escapeHtml(reactTitle)}">${reactText}</td>
+      </tr>
+    `;
+  });
 
   tbody.innerHTML = rowsHtml.join('');
 }

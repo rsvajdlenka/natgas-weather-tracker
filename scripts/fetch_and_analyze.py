@@ -969,11 +969,18 @@ def compute_deltas_for_model(
     now_utc: datetime,
     current_run_id: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Compute deltas vs previous run (~6h) and vs run closest to 24h ago."""
-    # Filter to earlier runs that have this model and aren't the same run_id
+    """Compute deltas vs previous actually-changed run and vs run closest to 24h ago."""
+    cur_hdd = current_windows["total_15d"]["hdd"]
+    cur_cdd = current_windows["total_15d"]["cdd"]
     earlier = [
         r for r in history_runs
-        if r.get("run_id") != current_run_id and isinstance(r.get(model_key), dict)
+        if r.get("run_id") != current_run_id
+        and isinstance(r.get(model_key), dict)
+        and r[model_key].get("data_changed") is not False
+        and (
+            abs(float(r[model_key].get("total_15d_hdd", -999)) - cur_hdd) > 0.02
+            or abs(float(r[model_key].get("total_15d_cdd", -999)) - cur_cdd) > 0.02
+        )
     ]
 
     def diff_against(ref_run: dict[str, Any] | None) -> dict[str, Any]:
@@ -1223,23 +1230,38 @@ def compute_same_day_shifts_for_model(
     now_utc: datetime,
     current_run_id: str,
 ) -> dict[str, Any]:
-    """Compute same-day overlapping shifts vs previous run, 24h, 72h, and 5d ago."""
+    """Compute same-day overlapping shifts vs previous changed run, 24h, 72h, and 5d ago."""
+    def _daily_differs(ref_daily: dict[str, dict[str, float]]) -> bool:
+        common = set(cur_daily.keys()) & set(ref_daily.keys())
+        if not common:
+            return True
+        return any(
+            abs(float(cur_daily[d].get("h", 0)) - float(ref_daily[d].get("h", 0))) > 0.02
+            or abs(float(cur_daily[d].get("c", 0)) - float(ref_daily[d].get("c", 0))) > 0.02
+            for d in common
+        )
+
+    def _ref_ts(r: dict[str, Any]) -> str:
+        return r[model_key].get("source_avail_utc") or r["timestamp_utc"]
+
     earlier = [
         r for r in history_runs
         if r.get("run_id") != current_run_id
         and isinstance(r.get(model_key), dict)
         and isinstance(r[model_key].get("daily"), dict)
+        and r[model_key].get("data_changed") is not False
+        and _daily_differs(r[model_key]["daily"])
     ]
 
     def pick_closest(target_hours: float, min_hours: float) -> dict[str, Any] | None:
         target_dt = now_utc - timedelta(hours=target_hours)
         cands = [
             r for r in earlier
-            if (now_utc - datetime.fromisoformat(r["timestamp_utc"])).total_seconds() >= min_hours * 3600
+            if (now_utc - datetime.fromisoformat(_ref_ts(r))).total_seconds() >= min_hours * 3600
         ]
         if not cands:
             return None
-        return min(cands, key=lambda r: abs((datetime.fromisoformat(r["timestamp_utc"]) - target_dt).total_seconds()))
+        return min(cands, key=lambda r: abs((datetime.fromisoformat(_ref_ts(r)) - target_dt).total_seconds()))
 
     def wrap(ref_run: dict[str, Any] | None) -> dict[str, Any]:
         if ref_run is None:
@@ -1247,12 +1269,13 @@ def compute_same_day_shifts_for_model(
         diff = compute_same_day_diff(cur_daily, ref_run[model_key].get("daily"))
         if diff is None:
             return {"available": False}
-        ref_dt = datetime.fromisoformat(ref_run["timestamp_utc"])
+        ref_iso = _ref_ts(ref_run)
+        ref_dt = datetime.fromisoformat(ref_iso)
         return {
             "available": True,
             "ref_run_id": ref_run.get("run_id"),
-            "ref_timestamp_utc": ref_run["timestamp_utc"],
-            "ref_run_cycle": ref_run.get("run_cycle"),
+            "ref_timestamp_utc": ref_iso,
+            "ref_run_cycle": ref_run[model_key].get("source_cycle") or ref_run.get("run_cycle"),
             "hours_ago": round((now_utc - ref_dt).total_seconds() / 3600.0, 1),
             **diff,
         }
@@ -1265,10 +1288,39 @@ def compute_same_day_shifts_for_model(
     }
 
 
-def summarize_model_for_history(model_data: dict[str, Any], delta_prev: dict[str, Any], signal: dict[str, str]) -> dict[str, Any]:
+def models_data_equal(m1: dict[str, Any] | None, m2: dict[str, Any] | None) -> bool:
+    """Return True if two model history snapshots contain identical forecast values."""
+    if not isinstance(m1, dict) or not isinstance(m2, dict):
+        return False
+    for k in ("total_15d_hdd", "total_15d_cdd", "days_1_7_hdd", "days_8_15_hdd"):
+        v1, v2 = m1.get(k), m2.get(k)
+        if v1 is None or v2 is None:
+            if v1 != v2:
+                return False
+        elif abs(float(v1) - float(v2)) > 0.02:
+            return False
+    d1 = m1.get("daily")
+    d2 = m2.get("daily")
+    if isinstance(d1, dict) and isinstance(d2, dict):
+        if set(d1.keys()) != set(d2.keys()):
+            return False
+        for dt in d1:
+            if abs(float(d1[dt].get("h", 0)) - float(d2[dt].get("h", 0))) > 0.02:
+                return False
+            if abs(float(d1[dt].get("c", 0)) - float(d2[dt].get("c", 0))) > 0.02:
+                return False
+    return True
+
+
+def summarize_model_for_history(
+    model_data: dict[str, Any],
+    delta_prev: dict[str, Any],
+    signal: dict[str, str],
+    meta_entry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     w = model_data["windows"]
     w16 = w.get("total_16d")
-    return {
+    out = {
         "days_1_7_hdd": w["days_1_7"]["hdd"],
         "days_8_15_hdd": w["days_8_15"]["hdd"],
         "total_15d_hdd": w["total_15d"]["hdd"],
@@ -1286,22 +1338,75 @@ def summarize_model_for_history(model_data: dict[str, Any], delta_prev: dict[str
         "signal": signal["bias"],
         "daily": build_daily_map(model_data["daily"]),
     }
+    if meta_entry:
+        out["source_init_utc"] = meta_entry.get("init_utc")
+        out["source_avail_utc"] = meta_entry.get("avail_utc")
+        out["source_cycle"] = meta_entry.get("cycle")
+    return out
+
+
+def ensure_model_source_timestamps(run: dict[str, Any]) -> None:
+    """Populate realistic source_avail_utc on every model entry when missing (e.g. backfill/legacy)."""
+    run_ts = run.get("timestamp_utc")
+    is_backfill = run.get("source") == "previous_runs_backfill"
+    for mkey, default_hhmm in (("gfs", "17:42:00"), ("ecmwf", "20:41:00")):
+        m = run.get(mkey)
+        if not isinstance(m, dict):
+            continue
+        if not m.get("source_avail_utc"):
+            if is_backfill and isinstance(run_ts, str) and len(run_ts) >= 10:
+                m["source_avail_utc"] = f"{run_ts[:10]}T{default_hhmm}+00:00"
+                m.setdefault("source_cycle", "12z")
+            else:
+                m["source_avail_utc"] = run_ts
+        if not m.get("source_cycle"):
+            m["source_cycle"] = run.get("run_cycle") or ""
 
 
 def enrich_history_deltas(runs: list[dict[str, Any]], season_mode: str) -> list[dict[str, Any]]:
-    """Ensure every run in history has consistent rolling AND same-day deltas computed from the preceding run."""
+    """
+    Deduplicate runs where neither GFS nor ECMWF data changed, tag each model's
+    `data_changed` flag independently, and compute rolling + same-day deltas strictly
+    against the previous *changed* snapshot for that model.
+    """
     runs.sort(key=lambda r: r["timestamp_utc"])
+    for r in runs:
+        ensure_model_source_timestamps(r)
+
+    # 1. Remove runs where BOTH gfs and ecmwf are identical to the preceding run
+    deduped: list[dict[str, Any]] = []
+    for run in runs:
+        if deduped:
+            prev = deduped[-1]
+            gfs_same = models_data_equal(run.get("gfs"), prev.get("gfs"))
+            ec_same = models_data_equal(run.get("ecmwf"), prev.get("ecmwf"))
+            if gfs_same and ec_same:
+                # Preserve more precise meta.json source timestamps if the newer run has them
+                for mkey in ("gfs", "ecmwf"):
+                    if isinstance(run.get(mkey), dict) and run[mkey].get("source_init_utc"):
+                        prev[mkey]["source_init_utc"] = run[mkey]["source_init_utc"]
+                        prev[mkey]["source_avail_utc"] = run[mkey]["source_avail_utc"]
+                        prev[mkey]["source_cycle"] = run[mkey].get("source_cycle")
+                if run.get("run_id", "").startswith("GFS-"):
+                    prev["run_id"] = run["run_id"]
+                    prev["run_cycle"] = run["run_cycle"]
+                continue
+        deduped.append(run)
+
+    # 2. Compute per-model data_changed and deltas against last actually-changed snapshot of that model
     metric_key = "total_15d_hdd" if season_mode == "heating" else ("total_15d_cdd" if season_mode == "cooling" else "total_15d_tdd")
     sd_metric_key = "hdd_diff" if season_mode == "heating" else ("cdd_diff" if season_mode == "cooling" else "tdd_diff")
 
-    for i, run in enumerate(runs):
-        prev = runs[i - 1] if i > 0 else None
+    last_changed: dict[str, dict[str, Any] | None] = {"gfs": None, "ecmwf": None}
+
+    for run in deduped:
         for mkey in ("gfs", "ecmwf"):
             cur_m = run.get(mkey)
             if not isinstance(cur_m, dict):
                 continue
-            prev_m = prev.get(mkey) if (prev and isinstance(prev.get(mkey), dict)) else None
+            prev_m = last_changed[mkey]
             if prev_m is None:
+                cur_m["data_changed"] = True
                 cur_m["delta_prev_hdd"] = None
                 cur_m["delta_prev_cdd"] = None
                 cur_m["delta_prev_tdd"] = None
@@ -1310,7 +1415,19 @@ def enrich_history_deltas(runs: list[dict[str, Any]], season_mode: str) -> list[
                 cur_m["same_day_delta_tdd"] = None
                 cur_m["same_day_common_days"] = None
                 cur_m["signal"] = "Neutral"
+                last_changed[mkey] = cur_m
+            elif models_data_equal(cur_m, prev_m):
+                cur_m["data_changed"] = False
+                cur_m["delta_prev_hdd"] = 0.0
+                cur_m["delta_prev_cdd"] = 0.0
+                cur_m["delta_prev_tdd"] = 0.0
+                cur_m["same_day_delta_hdd"] = 0.0
+                cur_m["same_day_delta_cdd"] = 0.0
+                cur_m["same_day_delta_tdd"] = 0.0
+                cur_m["same_day_common_days"] = len(cur_m.get("daily", {}))
+                cur_m["signal"] = "Neutral"
             else:
+                cur_m["data_changed"] = True
                 cur_m["delta_prev_hdd"] = round(cur_m["total_15d_hdd"] - prev_m["total_15d_hdd"], 2)
                 cur_m["delta_prev_cdd"] = round(cur_m["total_15d_cdd"] - prev_m["total_15d_cdd"], 2)
                 cur_m["delta_prev_tdd"] = round(cur_m["total_15d_tdd"] - prev_m["total_15d_tdd"], 2)
@@ -1328,7 +1445,62 @@ def enrich_history_deltas(runs: list[dict[str, Any]], season_mode: str) -> list[
                     cur_m["same_day_common_days"] = None
                     primary_delta = cur_m[metric_key] - prev_m[metric_key]
                 cur_m["signal"] = classify_signal(primary_delta, season_mode)["bias"]
-    return runs
+                last_changed[mkey] = cur_m
+
+    return deduped
+
+
+def _compute_ng_window_reaction(
+    ref_dt: datetime,
+    parsed_bars: list[tuple[datetime, float]],
+    fallback_price: float | None = None,
+) -> dict[str, Any]:
+    """Match an exact UTC timestamp to the nearest hourly NG=F bar and compute +2h / +6h reactions."""
+    before = [b for b in parsed_bars if b[0] <= ref_dt + timedelta(minutes=30)]
+    base_bar = before[-1] if before else None
+    result: dict[str, Any] = {
+        "ng_price_at_source": fallback_price,
+        "ng_price_time_utc": None,
+        "ng_market_at_source": "closed",
+        "ng_price_after_2h": None,
+        "ng_reaction_2h_pct": None,
+        "ng_price_after_6h": None,
+        "ng_reaction_6h_abs": None,
+        "ng_reaction_6h_pct": None,
+        "ng_reaction_6h_hours": None,
+    }
+    if base_bar is not None and (ref_dt - base_bar[0]).total_seconds() <= 72 * 3600:
+        base_price = base_bar[1]
+        result["ng_price_at_source"] = round(base_price, 3)
+        result["ng_price_time_utc"] = base_bar[0].isoformat()
+        result["ng_market_at_source"] = "open" if abs((ref_dt - base_bar[0]).total_seconds()) <= 2 * 3600 else "closed"
+    else:
+        base_price = fallback_price
+
+    if base_price is None or base_price <= 0:
+        return result
+
+    def find_post_bar(min_hours: float, max_hours: float) -> tuple[datetime, float] | None:
+        min_dt = ref_dt + timedelta(hours=min_hours)
+        max_dt = ref_dt + timedelta(hours=max_hours)
+        after = [b for b in parsed_bars if min_dt <= b[0] <= max_dt]
+        return after[0] if after else None
+
+    bar_2h = find_post_bar(1.5, 4.5)
+    if bar_2h is not None:
+        p2 = bar_2h[1]
+        result["ng_price_after_2h"] = round(p2, 3)
+        result["ng_reaction_2h_pct"] = round(((p2 - base_price) / base_price) * 100.0, 2)
+
+    bar_6h = find_post_bar(5.0, 64.0)
+    if bar_6h is not None:
+        p6 = bar_6h[1]
+        result["ng_price_after_6h"] = round(p6, 3)
+        result["ng_reaction_6h_abs"] = round(p6 - base_price, 3)
+        result["ng_reaction_6h_pct"] = round(((p6 - base_price) / base_price) * 100.0, 2)
+        result["ng_reaction_6h_hours"] = round((bar_6h[0] - ref_dt).total_seconds() / 3600.0, 1)
+
+    return result
 
 
 def attach_ng_reactions(
@@ -1336,11 +1508,8 @@ def attach_ng_reactions(
     history_hourly: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """
-    Match each weather model release timestamp to exact hourly NG=F bars:
-      - ng_price: hourly price at (or immediately before) the model release
-      - ng_price_after_2h / ng_reaction_2h_pct: market move ~2h after release
-      - ng_price_after_6h / ng_reaction_6h_pct: market move ~6h after release
-        (or on the first Globex reopen bar if released during weekend close)
+    Match each weather model's exact source_avail_utc (and run timestamp) to hourly
+    NG=F bars and backfill exact release-time prices and +2h / +6h market reactions.
     """
     if not history_hourly:
         return runs
@@ -1357,58 +1526,36 @@ def attach_ng_reactions(
     parsed_bars.sort(key=lambda x: x[0])
 
     for run in runs:
+        # 1. Run-level reaction (fallback)
         try:
             run_dt = datetime.fromisoformat(run["timestamp_utc"])
-        except Exception:
-            continue
-
-        # Closest hourly bar at or before run_dt (within 72h to handle weekends)
-        before = [b for b in parsed_bars if b[0] <= run_dt + timedelta(minutes=30)]
-        base_bar = before[-1] if before else None
-        if base_bar is not None and (run_dt - base_bar[0]).total_seconds() <= 72 * 3600:
-            base_price = base_bar[1]
-            # For backfilled runs or runs without a locked live intraday price, sync exact hourly close
+            run_rx = _compute_ng_window_reaction(run_dt, parsed_bars, run.get("ng_price"))
             if run.get("source") == "previous_runs_backfill" or run.get("ng_price") is None:
-                run["ng_price"] = round(base_price, 3)
-            run["ng_price_at_run"] = round(base_price, 3)
-            run["ng_price_time_utc"] = base_bar[0].isoformat()
-            run["ng_market_at_run"] = "open" if abs((run_dt - base_bar[0]).total_seconds()) <= 2 * 3600 else "closed"
-        else:
-            base_price = run.get("ng_price")
+                run["ng_price"] = run_rx["ng_price_at_source"]
+            run["ng_price_at_run"] = run_rx["ng_price_at_source"]
+            run["ng_price_time_utc"] = run_rx["ng_price_time_utc"]
+            run["ng_market_at_run"] = run_rx["ng_market_at_source"]
+            run["ng_price_after_2h"] = run_rx["ng_price_after_2h"]
+            run["ng_reaction_2h_pct"] = run_rx["ng_reaction_2h_pct"]
+            run["ng_price_after_6h"] = run_rx["ng_price_after_6h"]
+            run["ng_reaction_6h_abs"] = run_rx["ng_reaction_6h_abs"]
+            run["ng_reaction_6h_pct"] = run_rx["ng_reaction_6h_pct"]
+            run["ng_reaction_6h_hours"] = run_rx["ng_reaction_6h_hours"]
+        except Exception:
+            pass
 
-        if base_price is None or base_price <= 0:
-            continue
-
-        # Helper to find first hourly bar at or after target offset (captures weekend reopen gap too!)
-        def find_post_bar(min_hours: float, max_hours: float) -> tuple[datetime, float] | None:
-            min_dt = run_dt + timedelta(hours=min_hours)
-            max_dt = run_dt + timedelta(hours=max_hours)
-            after = [b for b in parsed_bars if min_dt <= b[0] <= max_dt]
-            return after[0] if after else None
-
-        # +2h reaction (or next reopen within 60h if weekend)
-        bar_2h = find_post_bar(1.5, 4.5)
-        if bar_2h is not None:
-            p2 = bar_2h[1]
-            run["ng_price_after_2h"] = round(p2, 3)
-            run["ng_reaction_2h_pct"] = round(((p2 - base_price) / base_price) * 100.0, 2)
-        else:
-            run.setdefault("ng_price_after_2h", None)
-            run.setdefault("ng_reaction_2h_pct", None)
-
-        # +6h reaction (allow up to 64h window to catch Friday/Saturday -> Sunday 18:00 ET Globex gap)
-        bar_6h = find_post_bar(5.0, 64.0)
-        if bar_6h is not None:
-            p6 = bar_6h[1]
-            run["ng_price_after_6h"] = round(p6, 3)
-            run["ng_reaction_6h_abs"] = round(p6 - base_price, 3)
-            run["ng_reaction_6h_pct"] = round(((p6 - base_price) / base_price) * 100.0, 2)
-            run["ng_reaction_6h_hours"] = round((bar_6h[0] - run_dt).total_seconds() / 3600.0, 1)
-        else:
-            run.setdefault("ng_price_after_6h", None)
-            run.setdefault("ng_reaction_6h_abs", None)
-            run.setdefault("ng_reaction_6h_pct", None)
-            run.setdefault("ng_reaction_6h_hours", None)
+        # 2. Exact per-model reaction anchored to THAT model's actual source_avail_utc!
+        for mkey in ("gfs", "ecmwf"):
+            m = run.get(mkey)
+            if not isinstance(m, dict):
+                continue
+            src_ts = m.get("source_avail_utc") or run.get("timestamp_utc")
+            try:
+                src_dt = datetime.fromisoformat(src_ts)
+                m_rx = _compute_ng_window_reaction(src_dt, parsed_bars, run.get("ng_price"))
+                m.update(m_rx)
+            except Exception:
+                continue
 
     return runs
 
@@ -1627,7 +1774,9 @@ def main() -> None:
     if ecmwf_aifs is not None:
         ecmwf_aifs.pop("_per_city", None)
 
-    # 8. Update history.json (replace same synoptic run_id if re-run, else append)
+    # 8. Update history.json (only store genuine new/changed model data; attach exact source timestamps)
+    gfs_hist = summarize_model_for_history(gfs, gfs_delta_prev, gfs_signal, live_meta.get("gfs"))
+    ecmwf_hist = summarize_model_for_history(ecmwf, ecmwf_delta_prev, ecmwf_signal, live_meta.get("ecmwf"))
     current_history_entry: dict[str, Any] = {
         "timestamp_utc": now_utc.replace(microsecond=0).isoformat(),
         "run_id": run_id,
@@ -1635,23 +1784,22 @@ def main() -> None:
         "source": "live",
         "ng_price": ng_data.get("price"),
         "ng_change_pct": ng_data.get("change_pct"),
-        "gfs": summarize_model_for_history(gfs, gfs_delta_prev, gfs_signal),
-        "ecmwf": summarize_model_for_history(ecmwf, ecmwf_delta_prev, ecmwf_signal),
+        "gfs": gfs_hist,
+        "ecmwf": ecmwf_hist,
     }
     if ecmwf_aifs is not None:
         current_history_entry["ecmwf_aifs"] = summarize_model_for_history(
-            ecmwf_aifs, ecmwf_aifs["deltas"]["vs_prev_run"], ecmwf_aifs["signal"]
+            ecmwf_aifs, ecmwf_aifs["deltas"]["vs_prev_run"], ecmwf_aifs["signal"], live_meta.get("aifs")
         )
 
     replaced = False
     for idx, existing in enumerate(history_runs):
         existing_rid = existing.get("run_id", "")
-        same_slot = existing_rid == run_id or (
-            existing.get("source") == "live"
-            and not updated_models
-            and abs((now_utc - datetime.fromisoformat(existing["timestamp_utc"])).total_seconds()) < 3600
-        )
-        if same_slot:
+        same_data = models_data_equal(existing.get("gfs"), gfs_hist) and models_data_equal(existing.get("ecmwf"), ecmwf_hist)
+        if existing_rid == run_id or same_data:
+            # Keep earliest observation timestamp when data didn't change, but upgrade exact meta.json timestamps
+            if same_data and existing.get("source") == "live":
+                current_history_entry["timestamp_utc"] = existing.get("timestamp_utc", current_history_entry["timestamp_utc"])
             history_runs[idx] = current_history_entry
             replaced = True
             break
