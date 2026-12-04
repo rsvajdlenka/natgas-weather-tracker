@@ -13,9 +13,11 @@ copies under docs/data/ for GitHub Pages hosting).
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import math
+import os
 import shutil
 import socket
 import time
@@ -156,11 +158,18 @@ def create_http_session() -> requests.Session:
     return session
 
 
+OPEN_METEO_META_URLS = {
+    "gfs": "https://api.open-meteo.com/data/ncep_gfs025/static/meta.json",
+    "ecmwf": "https://api.open-meteo.com/data/ecmwf_ifs025/static/meta.json",
+    "aifs": "https://api.open-meteo.com/data/ecmwf_aifs025_single/static/meta.json",
+}
+
+
 def http_get_json(
     session: requests.Session,
     url: str,
-    params: dict[str, Any],
-    timeout: int | tuple[int, int] = (15, 45),
+    params: dict[str, Any] | None = None,
+    timeout: int | tuple[int, int] = (25, 60),
     retries: int = 3,
 ) -> Any:
     """GET JSON with polite backoff on transient network/5xx errors (no retry on 429/400)."""
@@ -176,10 +185,110 @@ def http_get_json(
         except requests.RequestException as exc:
             last_err = exc
         if attempt < retries:
-            sleep_s = 2 ** attempt
-            logger.warning("Request retry %d/%d after error: %s", attempt, retries, last_err)
+            sleep_s = 3 * (2 ** (attempt - 1))
+            logger.warning("Request retry %d/%d after error (sleep %ds): %s", attempt, retries, sleep_s, last_err)
             time.sleep(sleep_s)
     raise RuntimeError(f"Failed GET {url}: {last_err}")
+
+
+def fetch_open_meteo_meta(session: requests.Session) -> dict[str, Any]:
+    """
+    Query Open-Meteo's lightweight static meta.json endpoints (0 API rate-limit cost)
+    to inspect the exact initialization & availability timestamps of GFS and ECMWF runs.
+    """
+    meta: dict[str, Any] = {}
+    for key, url in OPEN_METEO_META_URLS.items():
+        try:
+            data = http_get_json(session, url, params=None, timeout=(15, 25), retries=2)
+            init_ts = data.get("last_run_initialisation_time")
+            avail_ts = data.get("last_run_availability_time")
+            if init_ts and avail_ts:
+                init_dt = datetime.fromtimestamp(init_ts, timezone.utc)
+                avail_dt = datetime.fromtimestamp(avail_ts, timezone.utc)
+                meta[key] = {
+                    "init_utc": init_dt.isoformat(),
+                    "avail_utc": avail_dt.isoformat(),
+                    "cycle": f"{init_dt.hour:02d}z",
+                    "run_tag": init_dt.strftime("%Y-%m-%dT%HZ"),
+                }
+        except Exception as exc:
+            logger.warning("Could not fetch meta.json for %s (non-fatal): %s", key, exc)
+    return meta
+
+
+def has_newer_model_run(live_meta: dict[str, Any], saved_meta: dict[str, Any] | None) -> list[str]:
+    """Return list of model keys ('gfs', 'ecmwf') whose live meta.json is newer than saved_meta."""
+    if not saved_meta:
+        return ["gfs", "ecmwf"]
+    updated: list[str] = []
+    for key in ("gfs", "ecmwf"):
+        live_m = live_meta.get(key)
+        saved_m = saved_meta.get(key) if isinstance(saved_meta, dict) else None
+        if not live_m:
+            continue
+        if not saved_m:
+            updated.append(key)
+            continue
+        if live_m.get("init_utc", "") > saved_m.get("init_utc", "") or live_m.get("avail_utc", "") > saved_m.get("avail_utc", ""):
+            updated.append(key)
+    return updated
+
+
+def wait_for_new_model_run(
+    session: requests.Session,
+    saved_meta: dict[str, Any] | None,
+    max_wait_minutes: int = 30,
+    poll_interval_seconds: int = 60,
+) -> tuple[dict[str, Any], list[str]]:
+    """
+    Poll Open-Meteo's static meta.json every minute until either GFS or ECMWF
+    publishes a newer run than saved_meta (up to max_wait_minutes).
+    """
+    deadline = time.monotonic() + max_wait_minutes * 60
+    attempt = 0
+    while True:
+        attempt += 1
+        live_meta = fetch_open_meteo_meta(session)
+        if not live_meta:
+            logger.warning("meta.json unavailable; proceeding with standard fetch.")
+            return live_meta, ["gfs", "ecmwf"]
+
+        updated = has_newer_model_run(live_meta, saved_meta)
+        if updated:
+            logger.info(
+                "New model run detected on poll #%d: %s (GFS=%s avail %s | ECMWF=%s avail %s)",
+                attempt,
+                ",".join(updated),
+                live_meta.get("gfs", {}).get("run_tag"),
+                live_meta.get("gfs", {}).get("avail_utc"),
+                live_meta.get("ecmwf", {}).get("run_tag"),
+                live_meta.get("ecmwf", {}).get("avail_utc"),
+            )
+            if attempt > 1:
+                # Brief pause so Open-Meteo CDN edge caches finish propagating the fresh run
+                time.sleep(15)
+            return live_meta, updated
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            logger.info(
+                "No new GFS/ECMWF run appeared within %d min (latest still GFS=%s, ECMWF=%s).",
+                max_wait_minutes,
+                live_meta.get("gfs", {}).get("run_tag"),
+                live_meta.get("ecmwf", {}).get("run_tag"),
+            )
+            return live_meta, []
+
+        sleep_s = min(poll_interval_seconds, max(5, int(remaining)))
+        logger.info(
+            "Poll #%d: no new run yet (GFS=%s, ECMWF=%s). Rechecking in %ds (%.0fm left)...",
+            attempt,
+            live_meta.get("gfs", {}).get("run_tag"),
+            live_meta.get("ecmwf", {}).get("run_tag"),
+            sleep_s,
+            remaining / 60.0,
+        )
+        time.sleep(sleep_s)
 
 
 def calc_degree_days(t_max: float | None, t_min: float | None) -> tuple[float, float, float, float] | None:
@@ -201,7 +310,7 @@ def fetch_open_meteo_batch(
     model_id: str,
     forecast_days: int,
 ) -> list[dict[str, Any]]:
-    """Fetch daily Tmax/Tmin (°F) for all 50 US nodes in a single batch API call (with chunked fallback)."""
+    """Fetch daily Tmax/Tmin (°F) for all 50 US nodes in 1 batch call (with 2x25 and 5x10 fallbacks)."""
     def _fetch_slice(sub_nodes: list[dict[str, Any]], retries: int) -> list[dict[str, Any]]:
         lats = ",".join(f"{n['lat']:.4f}" for n in sub_nodes)
         lons = ",".join(f"{n['lon']:.4f}" for n in sub_nodes)
@@ -214,7 +323,7 @@ def fetch_open_meteo_batch(
             "forecast_days": forecast_days,
             "timezone": "UTC",
         }
-        data = http_get_json(session, OPEN_METEO_FORECAST_URL, params, timeout=(15, 45), retries=retries)
+        data = http_get_json(session, OPEN_METEO_FORECAST_URL, params, timeout=(25, 60), retries=retries)
         if isinstance(data, dict) and len(sub_nodes) == 1:
             return [data]
         if not isinstance(data, list) or len(data) != len(sub_nodes):
@@ -225,13 +334,17 @@ def fetch_open_meteo_batch(
     try:
         return _fetch_slice(nodes, retries=2)
     except Exception as exc:
-        if len(nodes) <= 25:
-            raise
-        logger.warning("Single 50-node batch failed for %s (%s); retrying in two 25-node batches...", model_id, exc)
-        mid = len(nodes) // 2
-        part1 = _fetch_slice(nodes[:mid], retries=2)
-        part2 = _fetch_slice(nodes[mid:], retries=2)
-        return part1 + part2
+        logger.warning("Single 50-node batch failed for %s (%s); retrying in 2x25 batches...", model_id, exc)
+        try:
+            mid = len(nodes) // 2
+            return _fetch_slice(nodes[:mid], retries=2) + _fetch_slice(nodes[mid:], retries=2)
+        except Exception as exc2:
+            logger.warning("2x25 batch failed for %s (%s); falling back to 5x10 chunks...", model_id, exc2)
+            out: list[dict[str, Any]] = []
+            for start in range(0, len(nodes), 10):
+                out.extend(_fetch_slice(nodes[start:start + 10], retries=3))
+                time.sleep(0.5)
+            return out
 
 
 def analyze_model_batch(
@@ -1300,9 +1413,48 @@ def attach_ng_reactions(
     return runs
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="US Weather (GFS & ECMWF) & Natural Gas (NG=F) pipeline")
+    parser.add_argument(
+        "--wait-for-new-run",
+        action="store_true",
+        help="Poll Open-Meteo meta.json every 60s until a newer GFS or ECMWF run is published.",
+    )
+    parser.add_argument(
+        "--max-wait-minutes",
+        type=int,
+        default=30,
+        help="Maximum minutes to wait for a new model run when polling (default: 30).",
+    )
+    return parser.parse_args()
+
+
+def resolve_cycle_from_meta(
+    live_meta: dict[str, Any],
+    updated_models: list[str],
+    fallback_cycle: str,
+    fallback_run_id: str,
+) -> tuple[str, str]:
+    """Build exact human-readable run_cycle and unique run_id from real Open-Meteo meta.json."""
+    g = live_meta.get("gfs")
+    e = live_meta.get("ecmwf")
+    if g and e:
+        run_id = f"GFS-{g['run_tag']}_EC-{e['run_tag']}"
+        if updated_models == ["gfs"]:
+            cycle = f"GFS {g['cycle']} (EC {e['cycle']})"
+        elif updated_models == ["ecmwf"]:
+            cycle = f"EC {e['cycle']} (GFS {g['cycle']})"
+        else:
+            cycle = f"GFS {g['cycle']} · EC {e['cycle']}"
+        return cycle, run_id
+    return fallback_cycle, fallback_run_id
+
+
 def main() -> None:
-    now_utc = datetime.now(timezone.utc)
-    run_cycle, run_id = get_synoptic_cycle(now_utc)
+    args = parse_args()
+    is_scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+    should_wait = args.wait_for_new_run or is_scheduled
+
     nodes = build_normalized_nodes()
     session = create_http_session()
 
@@ -1312,6 +1464,29 @@ def main() -> None:
     existing_latest = load_json_if_exists(LATEST_PATH)
     existing_history = load_json_if_exists(HISTORY_PATH)
     history_runs: list[dict[str, Any]] = list(existing_history.get("runs", [])) if existing_history else []
+    saved_meta = existing_latest.get("model_meta") if isinstance(existing_latest, dict) else None
+
+    if should_wait:
+        logger.info(
+            "Scheduled/polling mode active: checking Open-Meteo meta.json every 60s (up to %d min) for a new GFS/ECMWF run...",
+            args.max_wait_minutes,
+        )
+        live_meta, updated_models = wait_for_new_model_run(
+            session,
+            saved_meta=saved_meta,
+            max_wait_minutes=args.max_wait_minutes,
+            poll_interval_seconds=60,
+        )
+        if not updated_models:
+            logger.info("No new weather model run published during this window; exiting cleanly with no duplicate commit.")
+            return
+    else:
+        live_meta = fetch_open_meteo_meta(session)
+        updated_models = has_newer_model_run(live_meta, saved_meta)
+
+    now_utc = datetime.now(timezone.utc)
+    fallback_cycle, fallback_run_id = get_synoptic_cycle(now_utc)
+    run_cycle, run_id = resolve_cycle_from_meta(live_meta, updated_models, fallback_cycle, fallback_run_id)
 
     # 1. Fetch Natural Gas Futures (NG=F)
     ng_data = fetch_natural_gas_data(now_utc, existing_latest)
@@ -1473,7 +1648,8 @@ def main() -> None:
         existing_rid = existing.get("run_id", "")
         same_slot = existing_rid == run_id or (
             existing.get("source") == "live"
-            and abs((now_utc - datetime.fromisoformat(existing["timestamp_utc"])).total_seconds()) < 5400
+            and not updated_models
+            and abs((now_utc - datetime.fromisoformat(existing["timestamp_utc"])).total_seconds()) < 3600
         )
         if same_slot:
             history_runs[idx] = current_history_entry
@@ -1490,6 +1666,7 @@ def main() -> None:
         "generated_at_utc": now_utc.replace(microsecond=0).isoformat(),
         "run_id": run_id,
         "run_cycle": run_cycle,
+        "model_meta": live_meta,
         "season_mode": season_mode,
         "primary_metric": primary_metric,
         "base_temp_f": BASE_TEMP_F,
