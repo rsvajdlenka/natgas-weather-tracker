@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-04T11:52:44+00:00",
+  "updated_at_utc": "2026-12-04T12:10:34+00:00",
   "season_mode": "heating",
   "primary_metric": "hdd",
   "runs_count": 11,
@@ -2343,12 +2343,12 @@
       "ng_reaction_6h_hours": 5.3
     },
     {
-      "timestamp_utc": "2026-12-04T11:49:57+00:00",
-      "run_id": "2026-12-04T06Z-GFS",
-      "run_cycle": "06z GFS",
+      "timestamp_utc": "2026-12-04T11:52:44+00:00",
+      "run_id": "GFS-2026-12-04T00Z_EC-2026-12-04T00Z",
+      "run_cycle": "GFS 00z · EC 00z",
       "source": "live",
-      "ng_price": 3.663,
-      "ng_change_pct": 0.11,
+      "ng_price": 3.658,
+      "ng_change_pct": -0.03,
       "gfs": {
         "days_1_7_hdd": 82.83,
         "days_8_15_hdd": 125.75,
@@ -2562,10 +2562,10 @@
         "days_8_15_tdd": 149.37,
         "total_15d_tdd": 257.04,
         "total_16d_tdd": null,
-        "delta_prev_hdd": 17.05,
-        "delta_prev_cdd": -2.06,
-        "delta_prev_tdd": 15.01,
-        "signal": "Bullish",
+        "delta_prev_hdd": 0.0,
+        "delta_prev_cdd": 0.0,
+        "delta_prev_tdd": 0.0,
+        "signal": "Neutral",
         "daily": {
           "2026-12-04": {
             "h": 10.41,
@@ -2644,8 +2644,8 @@
           }
         }
       },
-      "ng_price_at_run": 3.658,
-      "ng_price_time_utc": "2026-12-04T11:00:00+00:00",
+      "ng_price_at_run": 3.655,
+      "ng_price_time_utc": "2026-12-04T12:00:00+00:00",
       "ng_market_at_run": "open",
       "ng_price_after_2h": null,
       "ng_reaction_2h_pct": null,
@@ -2655,12 +2655,12 @@
       "ng_reaction_6h_hours": null
     },
     {
-      "timestamp_utc": "2026-12-04T11:52:44+00:00",
+      "timestamp_utc": "2026-12-04T12:10:34+00:00",
       "run_id": "GFS-2026-12-04T00Z_EC-2026-12-04T00Z",
       "run_cycle": "GFS 00z · EC 00z",
       "source": "live",
-      "ng_price": 3.658,
-      "ng_change_pct": -0.03,
+      "ng_price": 3.655,
+      "ng_change_pct": -0.11,
       "gfs": {
         "days_1_7_hdd": 82.83,
         "days_8_15_hdd": 125.75,
@@ -2956,8 +2956,8 @@
           }
         }
       },
-      "ng_price_at_run": 3.658,
-      "ng_price_time_utc": "2026-12-04T11:00:00+00:00",
+      "ng_price_at_run": 3.655,
+      "ng_price_time_utc": "2026-12-04T12:00:00+00:00",
       "ng_market_at_run": "open",
       "ng_price_after_2h": null,
       "ng_reaction_2h_pct": null,
