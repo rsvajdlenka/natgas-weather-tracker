@@ -1,7 +1,7 @@
 {
-  "generated_at_utc": "2026-12-29T19:13:12+00:00",
+  "generated_at_utc": "2026-12-29T19:47:03+00:00",
   "run_id": "GFS-2026-12-29T12Z_EC-2026-12-29T06Z",
-  "run_cycle": "GFS 12z (EC 06z)",
+  "run_cycle": "GFS 12z · EC 06z",
   "model_meta": {
     "gfs": {
       "init_utc": "2026-12-29T12:00:00+00:00",
@@ -31,15 +31,15 @@
     "ticker": "NG=F",
     "name": "Henry Hub Natural Gas Futures",
     "unit": "$/MMBtu",
-    "price": 2.764,
+    "price": 2.767,
     "prev_close": 2.987,
-    "change_abs": -0.223,
-    "change_pct": -7.47,
+    "change_abs": -0.22,
+    "change_pct": -7.37,
     "day_low": 2.709,
     "day_high": 2.807,
     "market_open": true,
     "market_status": "Market Open",
-    "quote_time_utc": "2026-12-29T19:00:00+00:00",
+    "quote_time_utc": "2026-12-29T19:30:00+00:00",
     "history_14d": [
       {
         "date": "2026-12-09",
@@ -150,8 +150,8 @@
         "open": 2.752,
         "high": 2.807,
         "low": 2.709,
-        "close": 2.764,
-        "volume": 104809
+        "close": 2.767,
+        "volume": 118829
       }
     ],
     "history_hourly": [
@@ -205,7 +205,7 @@
       },
       {
         "t": "2026-12-14T07:00:00+00:00",
-        "c": 3.922,
+        "c": 3.921,
         "h": 3.931,
         "l": 3.894
       },
@@ -451,7 +451,7 @@
       },
       {
         "t": "2026-12-16T02:00:00+00:00",
-        "c": 3.923,
+        "c": 3.922,
         "h": 3.935,
         "l": 3.921
       },
@@ -583,7 +583,7 @@
       },
       {
         "t": "2026-12-17T01:00:00+00:00",
-        "c": 3.941,
+        "c": 3.942,
         "h": 3.942,
         "l": 3.925
       },
@@ -717,7 +717,7 @@
         "t": "2026-12-17T23:00:00+00:00",
         "c": 3.625,
         "h": 3.653,
-        "l": 3.618
+        "l": 3.623
       },
       {
         "t": "2026-12-18T00:00:00+00:00",
@@ -751,7 +751,7 @@
       },
       {
         "t": "2026-12-18T05:00:00+00:00",
-        "c": 3.613,
+        "c": 3.614,
         "h": 3.636,
         "l": 3.613
       },
@@ -793,7 +793,7 @@
       },
       {
         "t": "2026-12-18T12:00:00+00:00",
-        "c": 3.533,
+        "c": 3.532,
         "h": 3.593,
         "l": 3.523
       },
@@ -805,7 +805,7 @@
       },
       {
         "t": "2026-12-18T14:00:00+00:00",
-        "c": 3.57,
+        "c": 3.568,
         "h": 3.602,
         "l": 3.536
       },
@@ -829,7 +829,7 @@
       },
       {
         "t": "2026-12-18T18:00:00+00:00",
-        "c": 3.574,
+        "c": 3.575,
         "h": 3.584,
         "l": 3.552
       },
@@ -943,7 +943,7 @@
       },
       {
         "t": "2026-12-21T14:00:00+00:00",
-        "c": 3.491,
+        "c": 3.49,
         "h": 3.548,
         "l": 3.474
       },
@@ -973,7 +973,7 @@
       },
       {
         "t": "2026-12-21T19:00:00+00:00",
-        "c": 3.485,
+        "c": 3.486,
         "h": 3.505,
         "l": 3.482
       },
@@ -1201,7 +1201,7 @@
       },
       {
         "t": "2026-12-23T11:00:00+00:00",
-        "c": 3.169,
+        "c": 3.17,
         "h": 3.195,
         "l": 3.165
       },
@@ -1255,7 +1255,7 @@
       },
       {
         "t": "2026-12-23T20:00:00+00:00",
-        "c": 3.189,
+        "c": 3.19,
         "h": 3.195,
         "l": 3.178
       },
@@ -1315,7 +1315,7 @@
       },
       {
         "t": "2026-12-24T16:30:00+00:00",
-        "c": 3.101,
+        "c": 3.1,
         "h": 3.101,
         "l": 3.075
       },
@@ -1375,7 +1375,7 @@
       },
       {
         "t": "2026-12-28T07:00:00+00:00",
-        "c": 2.896,
+        "c": 2.897,
         "h": 2.949,
         "l": 2.896
       },
@@ -1489,7 +1489,7 @@
       },
       {
         "t": "2026-12-29T03:00:00+00:00",
-        "c": 2.743,
+        "c": 2.742,
         "h": 2.752,
         "l": 2.735
       },
@@ -1585,7 +1585,7 @@
       },
       {
         "t": "2026-12-29T19:00:00+00:00",
-        "c": 2.764,
+        "c": 2.767,
         "h": 2.777,
         "l": 2.757
       }
@@ -1763,7 +1763,7 @@
           "available": true,
           "ref_timestamp_utc": "2026-12-29T15:48:15+00:00",
           "ref_run_cycle": "GFS 06z · EC 06z",
-          "hours_ago": 3.4,
+          "hours_ago": 4.0,
           "days_1_7_hdd": 0.91,
           "days_8_15_hdd": -64.67,
           "total_15d_hdd": -63.76,
@@ -1778,20 +1778,20 @@
         },
         "vs_24h": {
           "available": true,
-          "ref_timestamp_utc": "2026-12-28T14:34:55+00:00",
-          "ref_run_cycle": "GFS 06z · EC 06z",
-          "hours_ago": 28.6,
-          "days_1_7_hdd": 2.88,
-          "days_8_15_hdd": -35.07,
-          "total_15d_hdd": -32.19,
-          "total_16d_hdd": -37.95,
-          "days_1_7_cdd": 0.55,
-          "days_8_15_cdd": 1.96,
-          "total_15d_cdd": 2.51,
-          "days_1_7_tdd": 3.45,
-          "days_8_15_tdd": -33.14,
-          "total_15d_tdd": -29.69,
-          "total_16d_tdd": -35.27
+          "ref_timestamp_utc": "2026-12-29T00:14:20+00:00",
+          "ref_run_cycle": "GFS 12z · EC 12z",
+          "hours_ago": 19.5,
+          "days_1_7_hdd": 4.47,
+          "days_8_15_hdd": -26.84,
+          "total_15d_hdd": -22.37,
+          "total_16d_hdd": null,
+          "days_1_7_cdd": -0.16,
+          "days_8_15_cdd": 2.54,
+          "total_15d_cdd": 2.38,
+          "days_1_7_tdd": 4.3,
+          "days_8_15_tdd": -24.32,
+          "total_15d_tdd": -20.02,
+          "total_16d_tdd": null
         }
       },
       "same_day_shifts": {
@@ -1800,7 +1800,7 @@
           "ref_run_id": "GFS-2026-12-29T06Z_EC-2026-12-29T06Z",
           "ref_timestamp_utc": "2026-12-29T11:45:38+00:00",
           "ref_run_cycle": "06z",
-          "hours_ago": 7.5,
+          "hours_ago": 8.0,
           "common_days": 16,
           "start_date": "2026-12-29",
           "end_date": "2027-01-13",
@@ -2024,7 +2024,7 @@
           "ref_run_id": "GFS-2026-12-28T12Z_EC-2026-12-28T12Z",
           "ref_timestamp_utc": "2026-12-28T18:27:05+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 24.8,
+          "hours_ago": 25.3,
           "common_days": 15,
           "start_date": "2026-12-29",
           "end_date": "2027-01-12",
@@ -2235,7 +2235,7 @@
           "ref_run_id": "GFS-2026-12-26T12Z_EC-2026-12-26T12Z",
           "ref_timestamp_utc": "2026-12-26T18:30:39+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 72.7,
+          "hours_ago": 73.3,
           "common_days": 13,
           "start_date": "2026-12-29",
           "end_date": "2027-01-10",
@@ -2420,7 +2420,7 @@
           "ref_run_id": "GFS-2026-12-24T12Z_EC-2026-12-24T06Z",
           "ref_timestamp_utc": "2026-12-24T18:28:44+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 120.7,
+          "hours_ago": 121.3,
           "common_days": 11,
           "start_date": "2026-12-29",
           "end_date": "2027-01-08",
@@ -2730,7 +2730,7 @@
           "available": true,
           "ref_timestamp_utc": "2026-12-29T11:59:25+00:00",
           "ref_run_cycle": "GFS 06z · EC 18z",
-          "hours_ago": 7.2,
+          "hours_ago": 7.8,
           "days_1_7_hdd": -1.64,
           "days_8_15_hdd": 0.0,
           "total_15d_hdd": -1.64,
@@ -2745,19 +2745,19 @@
         },
         "vs_24h": {
           "available": true,
-          "ref_timestamp_utc": "2026-12-28T14:34:55+00:00",
-          "ref_run_cycle": "GFS 06z · EC 06z",
-          "hours_ago": 28.6,
-          "days_1_7_hdd": 0.56,
-          "days_8_15_hdd": -25.5,
-          "total_15d_hdd": -24.94,
+          "ref_timestamp_utc": "2026-12-29T00:14:20+00:00",
+          "ref_run_cycle": "GFS 12z · EC 12z",
+          "hours_ago": 19.5,
+          "days_1_7_hdd": -3.92,
+          "days_8_15_hdd": 0.0,
+          "total_15d_hdd": -3.92,
           "total_16d_hdd": null,
-          "days_1_7_cdd": 0.11,
-          "days_8_15_cdd": -0.02,
-          "total_15d_cdd": 0.09,
-          "days_1_7_tdd": 0.68,
-          "days_8_15_tdd": -25.52,
-          "total_15d_tdd": -24.84,
+          "days_1_7_cdd": 0.02,
+          "days_8_15_cdd": 0.0,
+          "total_15d_cdd": 0.02,
+          "days_1_7_tdd": -3.91,
+          "days_8_15_tdd": 0.0,
+          "total_15d_tdd": -3.91,
           "total_16d_tdd": null
         }
       },
@@ -2767,7 +2767,7 @@
           "ref_run_id": "GFS-2026-12-29T06Z_EC-2026-12-28T18Z",
           "ref_timestamp_utc": "2026-12-29T01:05:34+00:00",
           "ref_run_cycle": "18z",
-          "hours_ago": 18.1,
+          "hours_ago": 18.7,
           "common_days": 14,
           "start_date": "2026-12-29",
           "end_date": "2027-01-11",
@@ -2965,7 +2965,7 @@
           "ref_run_id": "GFS-2026-12-28T12Z_EC-2026-12-28T12Z",
           "ref_timestamp_utc": "2026-12-28T20:03:57+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 23.2,
+          "hours_ago": 23.7,
           "common_days": 14,
           "start_date": "2026-12-29",
           "end_date": "2027-01-11",
@@ -3163,7 +3163,7 @@
           "ref_run_id": "GFS-2026-12-26T12Z_EC-2026-12-26T12Z",
           "ref_timestamp_utc": "2026-12-26T20:12:01+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 71.0,
+          "hours_ago": 71.6,
           "common_days": 12,
           "start_date": "2026-12-29",
           "end_date": "2027-01-09",
@@ -3335,7 +3335,7 @@
           "ref_run_id": "GFS-2026-12-24T18Z_EC-2026-12-24T12Z",
           "ref_timestamp_utc": "2026-12-24T20:50:47+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 118.4,
+          "hours_ago": 118.9,
           "common_days": 10,
           "start_date": "2026-12-29",
           "end_date": "2027-01-07",
@@ -3640,7 +3640,7 @@
           "available": true,
           "ref_timestamp_utc": "2026-12-29T15:48:15+00:00",
           "ref_run_cycle": "GFS 06z · EC 06z",
-          "hours_ago": 3.4,
+          "hours_ago": 4.0,
           "days_1_7_hdd": 0.34,
           "days_8_15_hdd": -4.5,
           "total_15d_hdd": -4.16,
@@ -3655,19 +3655,19 @@
         },
         "vs_24h": {
           "available": true,
-          "ref_timestamp_utc": "2026-12-28T14:34:55+00:00",
-          "ref_run_cycle": "GFS 06z · EC 06z",
-          "hours_ago": 28.6,
-          "days_1_7_hdd": 4.82,
-          "days_8_15_hdd": 1.07,
-          "total_15d_hdd": 5.89,
+          "ref_timestamp_utc": "2026-12-29T00:14:20+00:00",
+          "ref_run_cycle": "GFS 12z · EC 12z",
+          "hours_ago": 19.5,
+          "days_1_7_hdd": -0.22,
+          "days_8_15_hdd": 16.42,
+          "total_15d_hdd": 16.2,
           "total_16d_hdd": null,
-          "days_1_7_cdd": 0.46,
-          "days_8_15_cdd": -0.28,
-          "total_15d_cdd": 0.18,
-          "days_1_7_tdd": 5.28,
-          "days_8_15_tdd": 0.77,
-          "total_15d_tdd": 6.05,
+          "days_1_7_cdd": 0.45,
+          "days_8_15_cdd": 0.74,
+          "total_15d_cdd": 1.19,
+          "days_1_7_tdd": 0.23,
+          "days_8_15_tdd": 17.18,
+          "total_15d_tdd": 17.41,
           "total_16d_tdd": null
         }
       },
@@ -3677,7 +3677,7 @@
           "ref_run_id": "GFS-2026-12-29T06Z_EC-2026-12-29T06Z",
           "ref_timestamp_utc": "2026-12-29T11:40:16+00:00",
           "ref_run_cycle": "06z",
-          "hours_ago": 7.5,
+          "hours_ago": 8.1,
           "common_days": 15,
           "start_date": "2026-12-29",
           "end_date": "2027-01-12",
@@ -3888,7 +3888,7 @@
           "ref_run_id": "GFS-2026-12-28T12Z_EC-2026-12-28T12Z",
           "ref_timestamp_utc": "2026-12-28T23:40:01+00:00",
           "ref_run_cycle": "18z",
-          "hours_ago": 19.6,
+          "hours_ago": 20.1,
           "common_days": 14,
           "start_date": "2026-12-29",
           "end_date": "2027-01-11",
@@ -4086,7 +4086,7 @@
           "ref_run_id": "GFS-2026-12-26T06Z_EC-2026-12-26T06Z",
           "ref_timestamp_utc": "2026-12-26T17:39:38+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 73.6,
+          "hours_ago": 74.1,
           "common_days": 12,
           "start_date": "2026-12-29",
           "end_date": "2027-01-09",
@@ -4258,7 +4258,7 @@
           "ref_run_id": "GFS-2026-12-24T12Z_EC-2026-12-24T06Z",
           "ref_timestamp_utc": "2026-12-24T17:55:54+00:00",
           "ref_run_cycle": "12z",
-          "hours_ago": 121.3,
+          "hours_ago": 121.9,
           "common_days": 10,
           "start_date": "2026-12-29",
           "end_date": "2027-01-07",
